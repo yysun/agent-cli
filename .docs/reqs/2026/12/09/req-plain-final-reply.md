@@ -65,7 +65,8 @@ blocked tool.
     and no turn ends through a control tool (ending kind recorded; marker presence recorded as model
     compliance);
   - a multi-step workspace task (change a file and run a check) completes with one final reply,
-    with a checklist shown when the model plans;
+    with a checklist shown when the model plans; (user decision 2026-12-09: gemma4:e4b, which never
+    ran the check correctly on any build, is accepted as a model limit; gpt-6-luna must pass)
   - an llm-router `direct-handoff` world with agent-cli as sender and receiver runs a message and a
     follow-up to `== done ==`.
 

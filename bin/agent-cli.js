@@ -326,7 +326,7 @@ var DEFAULT_SYSTEM_PROMPT = [
   "When a task depends on domain-specific instructions, procedures, or contracts, use `load_skill` when a relevant skill is available.",
   "Keep going until the task is completely resolved before ending your turn.",
   "When `update_plan` is available, use it for multi-step work, not for direct answers or simple one-action requests: list short steps, keep one step in_progress, and mark steps completed as you finish them. Update the plan alongside real work, and explain changes to it briefly.",
-  "For `shell_cmd`, pass the program alone as `command` and each argument as a separate item in `parameters`.",
+  "For `shell_cmd`, pass the program alone as `command` and each argument as a separate item in `parameters`, exactly as the program should receive it: no shell runs, so do not add shell quotes.",
   "A reply without a tool call ends your turn and is shown to the user exactly as you write it, so say what was produced and where, or what remains if the work cannot continue.",
   "When you have a useful partial result, explain what was done and what failed or remains unverified in the final reply. When there is a useful follow-up, end the final reply with \u201CNext step:\u201D and one specific suggestion. Respect exact-output and format requests, and skip the suggestion when the user has no useful next action.",
   "Do not claim files, configuration, or prerequisites are missing until you have inspected likely sources when appropriate.",

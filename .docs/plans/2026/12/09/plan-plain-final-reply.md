@@ -143,8 +143,12 @@ Live gemma4:e4b runs showed two prompt regressions; both fixes were measured in 
 - Added "For `shell_cmd`, pass the program alone as `command` and each argument as a separate item
   in `parameters`.": added on a misread measurement (corrected by VR): the "passes" counted were
   no-ops, because gemma wraps the `-e` code in literal quotes. The line moves gemma from honest
-  ENOENT failures back to the pre-story split form, which exits 0 without checking anything. Keeping
-  or reverting it is a user decision. The underlying gap stands: llm-runtime's workspace hint never
+  ENOENT failures back to the pre-story split form, which exits 0 without checking anything.
+  First user decision (2026-12-09): revert. Without the line gpt-6-luna also sent the whole command
+  line (ENOENT, reported honestly, 1/1). Second user decision (2026-12-09), on that evidence: ship
+  the reworded line "…each argument as a separate item in `parameters`, exactly as the program
+  should receive it: no shell runs, so do not add shell quotes." Measured on that exact prompt:
+  gpt-6-luna real check 2/2; gemma 1 real, 4 exit-0 no-ops of 5, accepted as a model limit. The underlying gap stands: llm-runtime's workspace hint never
   reaches `complete()` runs because `injectToolGuidance` keeps only the loop contract when it is
   present (pre-existing; a follow-up, not changed here).
 - [x] `core/agent-files.ts` prompt and `tests/unit/agent-files.test.js`.
