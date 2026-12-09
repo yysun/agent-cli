@@ -11,7 +11,6 @@
  * - Summarizes available skills so the model can choose `load_skill` targets.
  *
  * Recent changes:
- * - 2026-12-09: Required the `final_answer` answer to be the complete reply verbatim, so instruction-required markers survive.
  * - 2026-06-04: Added shared settings-based skill filtering and runtime-root derivation for Electron chat turns.
  * - 2026-05-27: Made the runtime final-answer control-tool requirement explicit for `llm-runtime` completion.
  * - 2026-05-26: Gated global skill loading behind `AGENT_CLI_GLOBAL_SKILLS` and added `~/.agents/skills`.
@@ -55,7 +54,6 @@ export const DEFAULT_SYSTEM_PROMPT = [
   'Use available read-only tools before asking the user for information that may already exist in the workspace.',
   'When a task depends on domain-specific instructions, procedures, or contracts, use `load_skill` when a relevant skill is available.',
   'When the task is complete, call the `final_answer` control tool with the final user-facing answer instead of sending final answers as plain assistant text.',
-  'The `answer` argument is shown to the user as-is: put the complete reply there exactly as written, keeping every marker, tag, or format your instructions require; do not summarize or reword it.',
   'Do not claim files, configuration, or prerequisites are missing until you have inspected likely sources when appropriate.',
   'Do not reveal secret values by default; report presence, absence, or non-sensitive metadata unless the user explicitly asks to inspect file contents.',
 ].join(' ');
