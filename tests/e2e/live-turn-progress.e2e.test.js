@@ -295,6 +295,37 @@ it('matches the path the read tool used when a loaded skill resolves a relative 
   });
 });
 
+it('uses the runtime-normalized search pattern and shell parameters', async () => {
+  const search = { label: 'Find fixture JSON', tool: 'search_files', target: '.', pattern: '*.json' };
+  const version = { label: 'Check Node version', tool: 'shell_cmd', target: process.execPath, parameters: ['--version'] };
+  await withFixture([
+    [plan(search, version), toolCall('aliased-search', 'search_files', { query: '*.json', directory: '.' })],
+    [advance('finish-search'), toolCall('version', 'shell_cmd', { command: process.execPath, parameters: '--version' })],
+    [advance('finish-version')],
+    [answer('Found the fixture and checked Node.')],
+  ], async ({ run }) => {
+    const result = await run('Find the fixture JSON and check Node.', '--new-chat');
+    expect(result.stderr).toContain('Find fixture JSON [Completed]');
+    expect(result.stderr).toContain('Check Node version [Completed]');
+    expect(result.stderr).toContain('Plan complete');
+  });
+});
+
+it('distinguishes a scalar shell argument from no arguments', async () => {
+  const command = process.execPath;
+  const noArguments = { label: 'Run Node with no arguments', tool: 'shell_cmd', target: command };
+  await withFixture([
+    [plan(change, noArguments), writePackage()],
+    [advance('finish-write'), toolCall('version', 'shell_cmd', { command, parameters: '--version' })],
+    [advance('wrong-argument-advance')],
+    [answer('The specified command was not run.')],
+  ], async ({ run }) => {
+    const result = await run('Update the package and run the specified command.', '--new-chat');
+    expect(result.stderr).toContain('Run Node with no arguments [Unfinished]');
+    expect(result.stderr).not.toContain('Plan complete');
+  });
+});
+
 it('keeps completed work and explains a revision after a failed check', async () => {
   const reason = 'The build script failed, so inspect the updated file directly.';
   await withFixture([

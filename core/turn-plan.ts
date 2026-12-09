@@ -111,6 +111,12 @@ function commandDirectory(value: unknown): string {
   return typeof value === 'string' && value.trim() ? value : '.';
 }
 
+function commandParameters(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  // The runtime accepts a scalar string as a one-argument array.
+  return typeof value === 'string' && value ? [value] : [];
+}
+
 export function describeToolFailureArtifact(content: string): string | undefined {
   const result = readResult(content);
   if (result?.errorType !== 'tool_execution_failed') return undefined;
@@ -236,7 +242,7 @@ export class TurnPlan {
     if (expected.tool !== name) return false;
 
     if (name === 'shell_cmd') {
-      const parameters = Array.isArray(args.parameters) ? args.parameters : [];
+      const parameters = commandParameters(args.parameters);
       return expected.target.trim() === String(args.command ?? '').trim()
         && this.resolvePath(expected.directory) === this.resolvePath(commandDirectory(args.directory))
         && expected.parameters.length === parameters.length
@@ -247,7 +253,7 @@ export class TurnPlan {
     // the tool actually used, preserving significant spaces in file names.
     const target = name === 'read_file' || name === 'write_file' ? data?.filePath : data?.path;
     return typeof target === 'string' && this.resolvePath(expected.target) === this.resolvePath(target)
-      && (name !== 'search_files' || expected.pattern === String(args.pattern ?? '').trim());
+      && (name !== 'search_files' || expected.pattern === data?.pattern);
   }
 
   observeTool(name: string, args: Record<string, unknown>, result: unknown): void {

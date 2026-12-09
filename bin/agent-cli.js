@@ -571,6 +571,10 @@ function confirmsSuccess(name, result, data) {
 function commandDirectory(value) {
   return typeof value === "string" && value.trim() ? value : ".";
 }
+function commandParameters(value) {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" && value ? [value] : [];
+}
 function describeToolFailureArtifact(content) {
   const result = readResult(content);
   if (result?.errorType !== "tool_execution_failed") return void 0;
@@ -680,11 +684,11 @@ var TurnPlan = class {
   matches(expected, name, args, data) {
     if (expected.tool !== name) return false;
     if (name === "shell_cmd") {
-      const parameters = Array.isArray(args.parameters) ? args.parameters : [];
+      const parameters = commandParameters(args.parameters);
       return expected.target.trim() === String(args.command ?? "").trim() && this.resolvePath(expected.directory) === this.resolvePath(commandDirectory(args.directory)) && expected.parameters.length === parameters.length && expected.parameters.every((part, index) => part === parameters[index]);
     }
     const target = name === "read_file" || name === "write_file" ? data?.filePath : data?.path;
-    return typeof target === "string" && this.resolvePath(expected.target) === this.resolvePath(target) && (name !== "search_files" || expected.pattern === String(args.pattern ?? "").trim());
+    return typeof target === "string" && this.resolvePath(expected.target) === this.resolvePath(target) && (name !== "search_files" || expected.pattern === data?.pattern);
   }
   observeTool(name, args, result) {
     this.workStarted = true;
