@@ -141,11 +141,12 @@ Live gemma4:e4b runs showed two prompt regressions; both fixes were measured in 
   terminal the tool is not offered, yet gemma called it in 3/4 "Plan a trip." turns with the
   mention and 0/4 without. The mixed-batch guard still fails such a batch when the tool is offered.
 - Added "For `shell_cmd`, pass the program alone as `command` and each argument as a separate item
-  in `parameters`.": the multi-step check passed 3/8 on the new build versus 8/8 before the story;
-  failing runs sent the whole command line as `command` (ENOENT). The old `update_plan` description
-  carried that guidance; llm-runtime's own workspace hint never reaches `complete()` runs because
-  `injectToolGuidance` keeps only the loop contract when it is present (pre-existing; reported to
-  the user as a follow-up, not changed here). With the line: 5/5.
+  in `parameters`.": added on a misread measurement (corrected by VR): the "passes" counted were
+  no-ops, because gemma wraps the `-e` code in literal quotes. The line moves gemma from honest
+  ENOENT failures back to the pre-story split form, which exits 0 without checking anything. Keeping
+  or reverting it is a user decision. The underlying gap stands: llm-runtime's workspace hint never
+  reaches `complete()` runs because `injectToolGuidance` keeps only the loop contract when it is
+  present (pre-existing; a follow-up, not changed here).
 - [x] `core/agent-files.ts` prompt and `tests/unit/agent-files.test.js`.
 - [x] CR4 finding 1: turns that offer `ask_user_input` (interactive CLI, TTY one-shot, Electron) get
       one system line asking for it on its own, since the runtime's human-input hint never reaches
@@ -165,7 +166,7 @@ Results (scratch harness `live.sh`, `multistep.sh`, `world.sh`; Azure about 10 b
 |---|---|---|
 | 1 direct turns (receiver + sender) | 10/10: exit 0, stdout = saved reply, 1 assistant text, `finish_reason=stop`, 0 control calls; marker 10/10 | 4/4, same; marker 4/4 |
 | 2 question without terminal | 3/3 exit 0, question in stdout, 0 `ask_user_input` calls (before the prompt fix: 3/4 stray calls, each answered with a tool error, exit 0) | 1/1 |
-| 3 multi-step task | verification passed 3/3 (plus 5/5 in the scratch build of the same prompt); before the prompt fix 3/8 (pre-story build 8/8); replies honest in 26/26 runs; no model planned; checklist never on stdout | 1/1 |
+| 3 multi-step task | file updated in every run, but the requested check never really ran: 0/27 across all builds (VR finding). Gemma either sent the whole command line as `command` (ENOENT, reported as a failure) or passed the `-e` code wrapped in literal quotes, which node evaluates as a string and exits 0 regardless of the version, and then claimed confirmation. Exit-0 no-op / honest failure per build: pre-story 8/0 of 8; story before the `shell_cmd` line 3/5 of 8; with the line 3/0 of 3 (scratch 5/0 of 5); with an extra "no shell quotes" clause 4 no-op, 1 real of 5. No model planned; checklist never on stdout | 1/1 real check (exit 0 on the real code) |
 | 4 llm-router `direct-handoff` | 2 worlds × (message + follow-up) reach `== done ==`, exit 0 | mixed world (Azure sender, gemma receiver) 2/2 |
 
 Earlier baseline for comparison (9f47813): `<world>pass</world>` reached stdout 0/5; with plain
