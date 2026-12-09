@@ -302,7 +302,7 @@ describe('agent-cli entrypoint', () => {
     expect(() => parseArguments(argv)).toThrow(error);
   });
 
-  it('resumes the named chat in the selected workspace and persists the follow-up there', async () => {
+  it('resumes the chat ID printed by --new-chat after a different chat becomes current', async () => {
     applyMinimalRuntimeEnvironment();
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
@@ -319,10 +319,16 @@ describe('agent-cli entrypoint', () => {
     const chatRoot = path.join(rootPath, '.agent-world', 'chats');
     const currentPath = path.join(chatRoot, 'current.json');
 
-    await main([...workspaceArgs, '--new-chat', 'first history'], createIoCapture());
-    const { chatId: firstId } = await readJson(currentPath);
-    await main([...workspaceArgs, '--new-chat', 'second history'], createIoCapture());
+    const firstRun = createIoCapture();
+    await main([...workspaceArgs, '--new-chat', 'first history'], firstRun);
+    const firstId = firstRun.getStderr().match(/^chat_id=(\S+)$/m)?.[1];
+    expect(firstId).toBeTruthy();
+    expect(firstRun.getStdout()).toBe('reply\n');
+
+    const secondRun = createIoCapture();
+    await main([...workspaceArgs, '--new-chat', 'second history'], secondRun);
     const { chatId: secondId } = await readJson(currentPath);
+    expect(secondRun.getStderr()).toContain(`chat_id=${secondId}\n`);
     expect(secondId).not.toBe(firstId);
     const secondMessagesPath = path.join(chatRoot, secondId, 'messages.jsonl');
     const secondMessages = await readFile(secondMessagesPath, 'utf8');
@@ -339,6 +345,7 @@ describe('agent-cli entrypoint', () => {
 
     expect(runChatTurn).toHaveBeenCalledTimes(3);
     expect(io.getStdout()).toContain('reply');
+    expect(io.getStderr()).not.toMatch(/^chat_id=/m);
     expect(await readJson(currentPath)).toMatchObject({ chatId: firstId });
     const firstMessages = await readFile(path.join(chatRoot, firstId, 'messages.jsonl'), 'utf8');
     expect(firstMessages.trim().split('\n').map((line) => JSON.parse(line).content)).toEqual([

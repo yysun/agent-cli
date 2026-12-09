@@ -3405,6 +3405,8 @@ function usageText() {
   return [
     "Usage: agent-cli [--workspace <path>] [--new-chat | --chat-id <chat-id>] [--verbose] [--stream-off] [runtime options] <message>",
     "",
+    "  --new-chat creates a chat and prints chat_id=<id> to stderr.",
+    "",
     "Runtime options override AGENT_CLI_PROVIDER and AGENT_CLI_MODEL from .env when provided:",
     "  --provider <name>                 --model <name>",
     "  --temperature <number>            --max-tokens <number>",
@@ -3811,13 +3813,18 @@ async function main(argv = process.argv.slice(2), io = { stdout: process.stdout,
     loadAgentWorldStartupForCli()
   ]);
   const chat = chatId !== void 0 ? await loadChatById(chatId) : await loadRequestedChat({ newChat });
+  const stderr = io.stderr ?? process.stderr;
+  if (newChat) {
+    stderr.write(`chat_id=${chat.id}
+`);
+  }
   const skillInventory = flattenSkillInventoryByPrecedence(scopedSkillInventory);
   if (agentWorldStartup.warning) {
-    (io.stderr ?? process.stderr).write(`${agentWorldStartup.warning.trim()}
+    stderr.write(`${agentWorldStartup.warning.trim()}
 `);
   }
   if (options.startupDiagnostics) {
-    (io.stderr ?? process.stderr).write(
+    stderr.write(
       `${startupText(
         WORKSPACE_ROOT,
         resolveRuntimeSelection(process.env, agentConfig),

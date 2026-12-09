@@ -52,8 +52,15 @@ Start a new chat:
 npm run agent-cli -- --new-chat "Map my next move"
 ```
 
-Use `/chats` in interactive mode to find a saved chat ID. Send one follow-up to
-that chat with:
+`--new-chat` writes `chat_id=<id>` to stderr as soon as the chat is saved. The
+assistant reply goes to stdout. In Bash or zsh, use `sed` to capture just the ID.
+
+```bash
+CHAT_ID=$(set -o pipefail; agent-cli --new-chat "First message" 2>&1 >/dev/null | sed -n 's/^chat_id=//p')
+```
+
+You can also use `/chats` in interactive mode to find a saved chat ID. Pass the
+saved ID to `--chat-id` to send a follow-up.
 
 ```sh
 agent-cli --chat-id "$CHAT_ID" "Follow-up message"
