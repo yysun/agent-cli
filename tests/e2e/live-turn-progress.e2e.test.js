@@ -1,13 +1,13 @@
 /** Scripted loopback checks of the built CLI and Electron progress across runtime modes. */
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { open, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
 import { expect, it } from 'vitest';
-import { createTestRoot, removeTestRoot } from '../helpers/test-root.js';
+import { createTestRoot, removeTestRoot, writeSkill } from '../helpers/test-root.js';
 import { startScriptedProvider, toolCall } from '../helpers/scripted-provider.js';
 
 const project = fileURLToPath(new URL('../../', import.meta.url));
@@ -246,6 +246,52 @@ it('rejects a successful but different verification command and settles before t
     expect(terminal).toContain('Verify the fixture version [Unfinished]');
     expect(terminal).not.toContain('Verify the fixture version [Completed]');
     expect(terminal.endsWith(final + '\n')).toBe(true);
+  });
+});
+
+it.skipIf(process.platform === 'win32')('distinguishes shell working directories with significant spaces', async () => {
+  const command = process.execPath;
+  const parameters = ['-e', 'process.exit(require("node:fs").existsSync("marker") ? 0 : 1)'];
+  const expected = { label: 'Verify the intended directory', tool: 'shell_cmd', target: command, parameters, directory: 'verify' };
+  await withFixture([
+    [plan(change, expected), writePackage()],
+    [advance('finish-write'), toolCall('wrong-directory', 'shell_cmd', { command, parameters, directory: 'verify ' })],
+    [advance('wrong-directory-advance')],
+    (request) => {
+      expect(request.messages.find((message) => message.tool_call_id === 'wrong-directory')?.content).toContain('exit_code: 0');
+      return [answer('The intended directory was not checked.')];
+    },
+  ], async ({ root, run }) => {
+    await mkdir(path.join(root, 'verify'));
+    await mkdir(path.join(root, 'verify '));
+    await writeFile(path.join(root, 'verify ', 'marker'), '');
+    const result = await run('Update the package and verify the intended directory.', '--new-chat');
+    expect(result.stderr).toContain('Verify the intended directory [Unfinished]');
+    expect(result.stderr).not.toContain('Plan complete');
+  });
+});
+
+it('matches the path the read tool used when a loaded skill resolves a relative name', async () => {
+  const workspaceGuide = { label: 'Read the workspace guide', tool: 'read_file', target: 'guide.md' };
+  await withFixture([
+    [toolCall('load-guide', 'load_skill', { skill_id: 'fixture-guide' })],
+    [plan(workspaceGuide, change), toolCall('read-guide', 'read_file', { filePath: 'guide.md' })],
+    [advance('wrong-guide-advance')],
+    (request) => {
+      expect(request.messages.find((message) => message.tool_call_id === 'read-guide')?.content).toContain('Skill guide');
+      return [answer('The workspace guide was not read.')];
+    },
+  ], async ({ root, run }) => {
+    await writeSkill(root, 'fixture-guide', {
+      name: 'fixture-guide',
+      description: 'Fixture instructions for a guide.',
+      body: 'Read `guide.md` for the instructions.',
+    });
+    await writeFile(path.join(root, 'guide.md'), 'Workspace guide');
+    await writeFile(path.join(root, '.agent-world', 'skills', 'fixture-guide', 'guide.md'), 'Skill guide');
+    const result = await run('Use the fixture skill, read the workspace guide, and update the package.', '--new-chat');
+    expect(result.stderr).toContain('Read the workspace guide [Unfinished]');
+    expect(result.stderr).not.toContain('Read the workspace guide [Completed]');
   });
 });
 

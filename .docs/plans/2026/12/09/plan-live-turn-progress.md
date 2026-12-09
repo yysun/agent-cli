@@ -37,3 +37,5 @@ Installed-runtime loopback probe passed. Ask approval preceded metadata and file
 `b50c450` implements shared progress, both displays, next-step guidance and the built entry point. Syntax and build checks, the Electron build, and 10 scripted CLI/Electron scenarios passed before the milestone commit.
 
 CR round 1 reproduced false completion after a same-category file write or command. Require the declared file/search target or exact shell invocation and publish terminal progress before the streamed reply. The revised architecture passed round 3 with the same reviewer. The CLI syntax/build check, Electron build, and 12 scripted entry-point scenarios passed after the correction.
+
+CR round 2 reproduced a successful shell invocation in a different directory whose name had a trailing space. Preserve those path bytes, and compare filesystem proof to returned resolved paths so a skill-relative read cannot satisfy a workspace target. Build checks and all 14 scripted entry-point scenarios passed after the path correction.

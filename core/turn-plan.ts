@@ -72,11 +72,11 @@ function readSteps(value: unknown, minimum: number): TrackedStep[] | undefined {
     const definition = record(item);
     const label = publicText(definition?.label, 120);
     const tool = WORKSPACE_TOOLS.find((candidate) => candidate === definition?.tool);
-    const target = String(definition?.target ?? '').trim();
+    const target = typeof definition?.target === 'string' ? definition.target : '';
     const parameters = definition?.parameters ?? [];
-    const directory = String(definition?.directory ?? '.').trim();
+    const directory = commandDirectory(definition?.directory);
     const pattern = String(definition?.pattern ?? '').trim();
-    if (!label || !tool || !target || !directory || !Array.isArray(parameters)
+    if (!label || !tool || !target || !Array.isArray(parameters)
       || parameters.length > 40 || !parameters.every((part) => typeof part === 'string')
       || (tool === 'search_files' && !pattern)) return undefined;
 
@@ -85,8 +85,7 @@ function readSteps(value: unknown, minimum: number): TrackedStep[] | undefined {
   return steps;
 }
 
-function confirmsSuccess(name: string, result: unknown): boolean {
-  const data = readResult(result);
+function confirmsSuccess(name: string, result: unknown, data?: Record<string, unknown>): boolean {
   if (data?.ok === false || data?.status === 'error' || data?.status === 'failed') return false;
 
   switch (name) {
@@ -106,6 +105,10 @@ function confirmsSuccess(name: string, result: unknown): boolean {
     default:
       return false;
   }
+}
+
+function commandDirectory(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value : '.';
 }
 
 export function describeToolFailureArtifact(content: string): string | undefined {
@@ -224,20 +227,26 @@ export class TurnPlan {
     return { accepted: true };
   }
 
-  private matches(expected: StepEvidence, name: string, args: Record<string, unknown>): boolean {
+  private matches(
+    expected: StepEvidence,
+    name: string,
+    args: Record<string, unknown>,
+    data?: Record<string, unknown>,
+  ): boolean {
     if (expected.tool !== name) return false;
 
     if (name === 'shell_cmd') {
       const parameters = Array.isArray(args.parameters) ? args.parameters : [];
-      return expected.target === String(args.command ?? '').trim()
-        && this.resolvePath(expected.directory) === this.resolvePath(String(args.directory ?? '.').trim() || '.')
+      return expected.target.trim() === String(args.command ?? '').trim()
+        && this.resolvePath(expected.directory) === this.resolvePath(commandDirectory(args.directory))
         && expected.parameters.length === parameters.length
         && expected.parameters.every((part, index) => part === parameters[index]);
     }
 
-    const fileTool = name === 'read_file' || name === 'write_file';
-    const target = String((fileTool ? args.filePath ?? args.path : args.path) ?? '.').trim() || '.';
-    return this.resolvePath(expected.target) === this.resolvePath(target)
+    // Read paths can resolve to a loaded skill's directory. Match the path
+    // the tool actually used, preserving significant spaces in file names.
+    const target = name === 'read_file' || name === 'write_file' ? data?.filePath : data?.path;
+    return typeof target === 'string' && this.resolvePath(expected.target) === this.resolvePath(target)
       && (name !== 'search_files' || expected.pattern === String(args.pattern ?? '').trim());
   }
 
@@ -248,12 +257,13 @@ export class TurnPlan {
       return;
     }
 
-    if (!confirmsSuccess(name, result)) {
+    const data = readResult(result);
+    if (!confirmsSuccess(name, result, data)) {
       const detail = name === 'shell_cmd'
         ? 'A command failed or did not report a successful exit.'
         : 'A tool did not confirm success for this step.';
       this.noteFailure(detail);
-    } else if (this.matches(this.active.evidence, name, args)) {
+    } else if (this.matches(this.active.evidence, name, args, data)) {
       this.matchingResult = true;
     }
   }
