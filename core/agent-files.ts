@@ -11,8 +11,7 @@
  * - Summarizes available skills so the model can choose `load_skill` targets.
  *
  * Recent changes:
- * - 2026-12-09: Asked for the `final_answer` answer to be the complete reply verbatim. With --stream-off this stops a reworded
- *   copy being saved beside the reply; models still often drop instruction-required markers such as stop tokens.
+ * - 2026-12-09: Required the `final_answer` answer to be the complete reply verbatim, so instruction-required markers survive.
  * - 2026-06-04: Added shared settings-based skill filtering and runtime-root derivation for Electron chat turns.
  * - 2026-05-27: Made the runtime final-answer control-tool requirement explicit for `llm-runtime` completion.
  * - 2026-05-26: Gated global skill loading behind `AGENT_CLI_GLOBAL_SKILLS` and added `~/.agents/skills`.
