@@ -4,10 +4,10 @@ A script can send another message to the current chat, but it cannot name an old
 
 ## Acceptance criteria
 
-- [ ] `agent-cli --chat-id <chat-id> <message>` sends one follow-up using the named chat's saved history. The normal turn flow appends the result there and makes that chat current when it persists the turn.
-- [ ] `--workspace` selects the workspace where the ID is resolved. Other existing CLI options still apply.
-- [ ] Missing IDs, missing messages, invalid or unknown IDs, and conflicts with `--new-chat` fail clearly without sending a turn, creating a chat, or switching the current chat.
-- [ ] Help and the README show the command and the README explains how to find the ID. Existing one-shot and interactive entry points still work.
+- [x] `agent-cli --chat-id <chat-id> <message>` sends one follow-up using the named chat's saved history. The normal turn flow appends the result there and makes that chat current when it persists the turn.
+- [x] `--workspace` selects the workspace where the ID is resolved. Other existing CLI options still apply.
+- [x] Missing IDs, missing messages, invalid or unknown IDs, and conflicts with `--new-chat` fail clearly without sending a turn, creating a chat, or switching the current chat.
+- [x] Help and the README show the command and the README explains how to find the ID. Existing one-shot and interactive entry points still work.
 
 ## Scope
 
