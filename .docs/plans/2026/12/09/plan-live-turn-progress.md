@@ -20,7 +20,7 @@ No schema, dependency or user configuration changes. The main risks are classify
 
 - [x] Render plan changes through CLI stderr outside tool diagnostics and preserve stdout. Render one accessible updating Electron checklist independent of verbose mode; preserve its terminal state through transcript recovery after cancellation or failure, and clear it on a new turn or chat switch.
 - [x] Document behavior in `README.md`, and rebuild the tracked CLI entry point.
-- [ ] Verify the outcomes in `.docs/tests/test-live-turn-progress.md` through the built CLI and Electron, and run the existing unit suite.
+- [x] Verify the outcomes in `.docs/tests/test-live-turn-progress.md` through the built CLI and Electron, and run the existing unit suite.
 
 ## Architecture review and first probe
 
@@ -41,3 +41,13 @@ CR round 1 reproduced false completion after a same-category file write or comma
 CR round 2 reproduced a successful shell invocation in a different directory whose name had a trailing space. Preserve those path bytes, and compare filesystem proof to returned resolved paths so a skill-relative read cannot satisfy a workspace target. Build checks and all 14 scripted entry-point scenarios passed after the path correction.
 
 CR round 3 found two runtime argument normalizations that the matcher missed. A nonempty scalar command argument is one argv element, and an aliased search reports its normalized pattern in the result. The corresponding positive and negative regressions passed with all 16 scripted scenarios.
+
+## Code review and verification
+
+CR fixed: bound completion to the runtime's actual operation, including path bytes, resolved skill paths and normalized arguments. The final rerun passed.
+
+CR risk: non-low — runtime evidence determines displayed completion and shares the existing approval and history paths.
+
+CR review round: 4; reviewer: reused.
+
+Implementation commits `b50c450`, `c20fe39`, `0d6d4bb` and `9530ec7`. On the final source, CLI checks and the Electron build passed. TT passed all 201 unit tests across 18 files. ET passed all 16 scripted CLI/Electron tests, including the actual Electron renderer and main-process bridge. The representative scripted package change took four model rounds with progress and three in the baseline. No live-model sampling was required by the story.
