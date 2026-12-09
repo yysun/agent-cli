@@ -155,4 +155,18 @@ Live gemma4:e4b runs showed two prompt regressions; both fixes were measured in 
 
 ### 6. Live
 
-- [ ] Run `.docs/tests/test-plain-final-reply.md`.
+- [x] Run `.docs/tests/test-plain-final-reply.md` (2026-12-09; built CLI at c3ad756/5ae6955 with
+      llm-runtime 756a6d7; non-TTY runs are unaffected by 5ae6955, which only adds a line when
+      `ask_user_input` is offered).
+
+Results (scratch harness `live.sh`, `multistep.sh`, `world.sh`; Azure about 10 billed turns):
+
+| Scenario | gemma4:e4b | gpt-6-luna |
+|---|---|---|
+| 1 direct turns (receiver + sender) | 10/10: exit 0, stdout = saved reply, 1 assistant text, `finish_reason=stop`, 0 control calls; marker 10/10 | 4/4, same; marker 4/4 |
+| 2 question without terminal | 3/3 exit 0, question in stdout, 0 `ask_user_input` calls (before the prompt fix: 3/4 stray calls, each answered with a tool error, exit 0) | 1/1 |
+| 3 multi-step task | verification passed 3/3 (plus 5/5 in the scratch build of the same prompt); before the prompt fix 3/8 (pre-story build 8/8); replies honest in 26/26 runs; no model planned; checklist never on stdout | 1/1 |
+| 4 llm-router `direct-handoff` | 2 worlds × (message + follow-up) reach `== done ==`, exit 0 | mixed world (Azure sender, gemma receiver) 2/2 |
+
+Earlier baseline for comparison (9f47813): `<world>pass</world>` reached stdout 0/5; with plain
+replies accepted but `final_answer` offered, gemma receivers ended through it 7/8.
