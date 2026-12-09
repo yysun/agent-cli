@@ -136,6 +136,7 @@ export class TurnPlan {
   private workStarted = false;
   private untrackedWork = false;
   private matchingResult = false;
+  private retriedPlainCompletionFor: TrackedStep | undefined;
   private proposalCount = 0;
 
   constructor(
@@ -197,15 +198,30 @@ export class TurnPlan {
     this.matchingResult = false;
   }
 
+  private advanceActiveStep(): boolean {
+    if (!this.active || this.active.detail || !this.matchingResult) return false;
+    this.active.status = 'completed';
+    this.activateNext();
+    return true;
+  }
+
+  resolvePlainCompletion(): 'complete' | 'retry' | 'unfinished' {
+    if (!this.active) return 'complete';
+    if (!this.steps.some((step) => step.status === 'pending') && this.advanceActiveStep()) return 'complete';
+
+    // Give the model one chance to continue this step before reporting a partial turn.
+    if (this.retriedPlainCompletionFor === this.active) return 'unfinished';
+    this.retriedPlainCompletionFor = this.active;
+    return 'retry';
+  }
+
   private propose(args: Record<string, unknown>): { accepted: boolean; error?: string } {
     if (++this.proposalCount > 24) return { accepted: false, error: 'Plan update limit reached.' };
 
     if (args.action === 'advance') {
-      if ('steps' in args || 'reason' in args || !this.active || this.active.detail || !this.matchingResult) {
+      if ('steps' in args || 'reason' in args || !this.advanceActiveStep()) {
         return { accepted: false, error: 'Advance only after matching successful work without failed or unverified results.' };
       }
-      this.active.status = 'completed';
-      this.activateNext();
     } else if (args.action === 'set') {
       const steps = readSteps(args.steps, 2);
       if ('reason' in args || this.exists || this.workStarted || !steps) {

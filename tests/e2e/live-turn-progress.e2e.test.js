@@ -168,6 +168,69 @@ it('finishes a passing verification at a cost of one extra model round', async (
   });
 });
 
+it.each(['streaming', 'stream-off'])('finishes with one plain-text reply after fixing a failed check (%s)', async (mode) => {
+  const flags = mode === 'stream-off' ? ['--stream-off'] : [];
+  const final = 'Updated the fixture to 2.0.0 and verified the result.';
+  const narration = 'Let’s verify the fixture now.';
+  const correction = { ...change, label: 'Correct the fixture version' };
+  const recheck = { ...verify(), label: 'Recheck the fixture version' };
+  const reason = 'The check found the wrong version. Correct it and run the same check again.';
+  const check = (id) => toolCall(id, 'shell_cmd', {
+    command: process.execPath,
+    parameters: checkParameters('2.0.0'),
+    output_format: 'json',
+  });
+  await withFixture([
+    [plan(change, verify()), toolCall('first-write', 'write_file', { filePath: 'package.json', content: '{"version":"1.5.0"}' })],
+    narration,
+    (request) => {
+      expect(request.messages.at(-1)).toMatchObject({ role: 'system', content: expect.stringContaining('execution plan still has required steps') });
+      expect(request.messages.some((message) => message.tool_call_id === 'first-write')).toBe(true);
+      return [advance('finish-first-write'), check('verify-package')];
+    },
+    (request) => {
+      const result = request.messages.find((message) => message.tool_call_id === 'verify-package');
+      expect(JSON.parse(result.content)).toMatchObject({ ok: false, exit_code: 1 });
+      return [toolCall('revise', 'update_plan', { action: 'revise', steps: [correction, recheck], reason }), writePackage()];
+    },
+    [advance('finish-correction'), check('verify-retry')],
+    (request) => {
+      const result = request.messages.find((message) => message.tool_call_id === 'verify-retry');
+      expect(JSON.parse(result.content)).toMatchObject({ ok: true, exit_code: 0 });
+      return final;
+    },
+  ], async ({ run, root, packageFile, provider }) => {
+    const result = await run('Update the fixture version to 2.0.0 and verify it.', '--new-chat', ...flags);
+    expect(await readFile(packageFile, 'utf8')).toBe(changedPackage);
+    expect(result.stderr).toContain('A command failed');
+    expect(result.stderr).toContain('Recheck the fixture version [Completed]');
+    expect(result.stderr).toContain('Plan complete');
+    expect(result.stdout).toBe(final + '\n');
+    expect(provider.requests).toHaveLength(6);
+
+    const messagesFile = path.join(root, '.agent-world', 'chats', currentChatId(result), 'messages.jsonl');
+    const history = (await readFile(messagesFile, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
+    const replies = history.filter((message) => message.role === 'assistant' && message.content);
+    expect(replies.map((message) => message.content)).toEqual([final]);
+  });
+});
+
+it('reports unfinished work when the model repeats narration for the same step', async () => {
+  const narration = 'I will run the check next.';
+  await withFixture([
+    [plan(change, verify()), writePackage()],
+    [advance('finish-write')],
+    narration,
+    narration,
+  ], async ({ run, provider }) => {
+    const result = await run('Update and verify the package.', '--new-chat', '--stream-off');
+    expect(result.stderr).toContain('Verify the fixture version [Unfinished]');
+    expect(result.stdout).toContain('The plan still has unfinished work.');
+    expect(result.stdout).not.toContain(narration);
+    expect(provider.requests).toHaveLength(4);
+  });
+});
+
 it.each(['streaming', 'stream-off'])('does not advance after a malformed batch (%s)', async (mode) => {
   const flags = mode === 'stream-off' ? ['--stream-off'] : [];
   await withFixture([

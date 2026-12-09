@@ -326,7 +326,7 @@ var DEFAULT_SYSTEM_PROMPT = [
   "Use available read-only tools before asking the user for information that may already exist in the workspace.",
   "When a task depends on domain-specific instructions, procedures, or contracts, use `load_skill` when a relevant skill is available.",
   "When `update_plan` is available, show two to five concrete steps before substantive work on multi-step workspace tasks. Skip plans for direct answers and simple one-action requests. Put plan updates first when batching them with subsequent work. Only advance after checking the actual result, and revise with a brief public explanation if you need to change the remaining work. Keep `ask_user_input` and terminal control calls in their own responses.",
-  "When the task is complete, call the `final_answer` control tool with the final user-facing answer instead of sending final answers as plain assistant text.",
+  "After all requested workspace changes are made and verified, give one plain-text final reply. For other final replies, call the `final_answer` control tool with the final user-facing answer.",
   "When you have a useful partial result, explain what was done and what failed or remains unverified in the final reply. When there is a useful follow-up, end the final reply with \u201CNext step:\u201D and one specific suggestion. Respect exact-output and format requests, and skip the suggestion when the user has no useful next action.",
   "Do not claim files, configuration, or prerequisites are missing until you have inspected likely sources when appropriate.",
   "Do not reveal secret values by default; report presence, absence, or non-sensitive metadata unless the user explicitly asks to inspect file contents."
@@ -597,6 +597,7 @@ var TurnPlan = class {
   workStarted = false;
   untrackedWork = false;
   matchingResult = false;
+  retriedPlainCompletionFor;
   proposalCount = 0;
   get exists() {
     return this.steps.length > 0;
@@ -648,14 +649,25 @@ var TurnPlan = class {
     if (this.active) this.active.status = "working";
     this.matchingResult = false;
   }
+  advanceActiveStep() {
+    if (!this.active || this.active.detail || !this.matchingResult) return false;
+    this.active.status = "completed";
+    this.activateNext();
+    return true;
+  }
+  resolvePlainCompletion() {
+    if (!this.active) return "complete";
+    if (!this.steps.some((step) => step.status === "pending") && this.advanceActiveStep()) return "complete";
+    if (this.retriedPlainCompletionFor === this.active) return "unfinished";
+    this.retriedPlainCompletionFor = this.active;
+    return "retry";
+  }
   propose(args) {
     if (++this.proposalCount > 24) return { accepted: false, error: "Plan update limit reached." };
     if (args.action === "advance") {
-      if ("steps" in args || "reason" in args || !this.active || this.active.detail || !this.matchingResult) {
+      if ("steps" in args || "reason" in args || !this.advanceActiveStep()) {
         return { accepted: false, error: "Advance only after matching successful work without failed or unverified results." };
       }
-      this.active.status = "completed";
-      this.activateNext();
     } else if (args.action === "set") {
       const steps = readSteps(args.steps, 2);
       if ("reason" in args || this.exists || this.workStarted || !steps) {
@@ -870,6 +882,10 @@ function isSubstantiveTool(name) {
   return name !== PLAN_TOOL_NAME && name !== "load_skill" && name !== RUNTIME_HUMAN_INPUT_TOOL_NAME && !RUNTIME_CONTROL_TOOL_NAMES.has(name);
 }
 var REJECTED_TEXT_RESPONSE_PREFIX = "Assistant response did not complete the task with required evidence:";
+var PLAN_CONTINUATION_INSTRUCTION = {
+  role: "system",
+  content: "The execution plan still has required steps. Continue with the next planned operation. Use update_plan to advance after matching evidence or to revise the remaining work. If you cannot continue, use final_answer to describe the partial result and what remains."
+};
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -1101,6 +1117,8 @@ async function runChatTurn({
     let failureError = null;
     let turnCancellation = null;
     let pendingToolCalls = [];
+    let lastResponseWasText = false;
+    let planContinuation;
     const completionOptions = {
       environment: runtime,
       provider: runtimeSettings.provider,
@@ -1114,6 +1132,7 @@ async function runChatTurn({
       ...plan ? {
         extraTools: [plan.tool()],
         onCompletedModelBoundary: ({ requestMessages, response }) => {
+          lastResponseWasText = response.type === "text";
           if (plan.exists && previousBatch.size) {
             for (let index = requestMessages.length - 1; index >= 0; index--) {
               const message = requestMessages[index];
@@ -1177,6 +1196,20 @@ async function runChatTurn({
       } : {}
     };
     let resumeMessages = completionOptions.messages;
+    const handleCompletedOutput = (output, messages) => {
+      const decision = lastResponseWasText ? plan?.resolvePlainCompletion() : void 0;
+      if (decision !== "retry" && decision !== "unfinished") {
+        finalText = output;
+        return messages;
+      }
+      if (decision === "retry") {
+        planContinuation = [...messages.filter((message) => message !== PLAN_CONTINUATION_INSTRUCTION), PLAN_CONTINUATION_INSTRUCTION];
+      } else {
+        plan?.settle("unfinished");
+        finalText = "The plan still has unfinished work.";
+      }
+      return messages.slice(0, -1);
+    };
     const handlePendingToolCalls = async () => {
       if (pendingToolCalls.length === 0 || typeof handleToolCall !== "function") {
         return false;
@@ -1284,10 +1317,13 @@ async function runChatTurn({
     while (true) {
       pendingToolCalls = [];
       resumeMessages = completionOptions.messages;
+      lastResponseWasText = false;
+      planContinuation = void 0;
       if (!stream) {
         const completionResult = await complete(completionOptions);
         emitModelResponse(onModelResponse, completionResult.raw, void 0);
         resumeMessages = completionResult.messages ?? completionOptions.messages;
+        let messagesToPersist = resumeMessages;
         if (completionResult.status === "failed") {
           const rejectedText = extractRejectedTextResponse(completionResult.error);
           if (rejectedText) {
@@ -1304,12 +1340,12 @@ async function runChatTurn({
             failureError = "LLM turn was cancelled without cancellation metadata.";
           }
         } else if (completionResult.status === "completed" && typeof completionResult.output === "string") {
-          finalText = completionResult.output;
+          messagesToPersist = handleCompletedOutput(completionResult.output, resumeMessages);
         } else {
           failureError = `LLM turn failed with status ${completionResult.status}.`;
         }
         const newMessages = selectNewRuntimeMessages(
-          completionResult.messages ?? [],
+          messagesToPersist,
           completionOptions.messages.length
         );
         const runtimeMessages = plan ? withoutPlanMessages(newMessages) : newMessages;
@@ -1399,8 +1435,9 @@ async function runChatTurn({
             case "completed":
               emitModelResponse(onModelResponse, event.result.raw, void 0);
               if (event.result.status === "completed" && typeof event.result.output === "string") {
+                handleCompletedOutput(event.result.output, event.result.messages);
+                if (planContinuation) break;
                 plan?.settle("completed");
-                finalText = event.result.output;
                 if (typeof onStreamChunk === "function") {
                   const remainingFinalText = finalText.startsWith(streamedAssistantText) ? finalText.slice(streamedAssistantText.length) : streamedAssistantText ? "" : finalText;
                   if (remainingFinalText) {
@@ -1410,7 +1447,7 @@ async function runChatTurn({
                 }
                 persistedMessages.push({
                   role: "assistant",
-                  content: event.result.output,
+                  content: finalText,
                   createdAt: (/* @__PURE__ */ new Date()).toISOString()
                 });
               }
@@ -1454,6 +1491,10 @@ async function runChatTurn({
               break;
           }
         }
+      }
+      if (planContinuation) {
+        completionOptions.messages = planContinuation;
+        continue;
       }
       if (failureError || turnCancellation || pendingToolCalls.length === 0) {
         break;

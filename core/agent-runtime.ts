@@ -9,6 +9,7 @@
  * - Resolves provider settings from environment variables.
  * - Uses the `llm-runtime` completion loop while preserving Agent CLI-owned prompt layering.
  * - Keeps the system prompt outside persisted chats while preserving conversation and tool messages.
+ * - Uses matching plan evidence before presenting a plain-text completion for planned work.
  *
  * Recent changes:
  * - 2026-07-28: Migrated approval and human-input cancellation to `llm-runtime` 0.7.0.
@@ -396,6 +397,10 @@ function isSubstantiveTool(name: string): boolean {
     && name !== RUNTIME_HUMAN_INPUT_TOOL_NAME && !RUNTIME_CONTROL_TOOL_NAMES.has(name);
 }
 const REJECTED_TEXT_RESPONSE_PREFIX = 'Assistant response did not complete the task with required evidence:';
+const PLAN_CONTINUATION_INSTRUCTION: LLMChatMessage = {
+  role: 'system',
+  content: 'The execution plan still has required steps. Continue with the next planned operation. Use update_plan to advance after matching evidence or to revise the remaining work. If you cannot continue, use final_answer to describe the partial result and what remains.',
+};
 
 /**
  * @param {unknown} value
@@ -753,6 +758,8 @@ export async function runChatTurn({
     let failureError: string | null = null;
     let turnCancellation: ChatTurnCancellation | null = null;
     let pendingToolCalls: any[] = [];
+    let lastResponseWasText = false;
+    let planContinuation: LLMChatMessage[] | undefined;
 
     const completionOptions: LLMRuntimeCompleteOptions = {
       environment: runtime,
@@ -767,6 +774,7 @@ export async function runChatTurn({
       ...(plan ? {
         extraTools: [plan.tool()],
         onCompletedModelBoundary: ({ requestMessages, response }) => {
+          lastResponseWasText = response.type === 'text';
           if (plan.exists && previousBatch.size) {
             // Runtime preflight failures arrive as settled results, even when
             // complete() never invokes the executor for the rejected batch.
@@ -840,6 +848,24 @@ export async function runChatTurn({
     };
 
     let resumeMessages: LLMChatMessage[] = completionOptions.messages;
+
+    const handleCompletedOutput = (output: string, messages: LLMChatMessage[]): LLMChatMessage[] => {
+      const decision = lastResponseWasText ? plan?.resolvePlainCompletion() : undefined;
+      if (decision !== 'retry' && decision !== 'unfinished') {
+        finalText = output;
+        return messages;
+      }
+
+      // The runtime appends the plain-text candidate as the last assistant message.
+      // Keep the draft in this turn's retry context and omit it from saved history.
+      if (decision === 'retry') {
+        planContinuation = [...messages.filter((message) => message !== PLAN_CONTINUATION_INSTRUCTION), PLAN_CONTINUATION_INSTRUCTION];
+      } else {
+        plan?.settle('unfinished');
+        finalText = 'The plan still has unfinished work.';
+      }
+      return messages.slice(0, -1);
+    };
 
     const handlePendingToolCalls = async (): Promise<boolean> => {
       if (pendingToolCalls.length === 0 || typeof handleToolCall !== 'function') {
@@ -965,11 +991,14 @@ export async function runChatTurn({
     while (true) {
       pendingToolCalls = [];
       resumeMessages = completionOptions.messages;
+      lastResponseWasText = false;
+      planContinuation = undefined;
 
       if (!stream) {
         const completionResult = await complete(completionOptions);
         emitModelResponse(onModelResponse, completionResult.raw, undefined);
         resumeMessages = completionResult.messages ?? completionOptions.messages;
+        let messagesToPersist = resumeMessages;
 
         if (completionResult.status === 'failed') {
           const rejectedText = extractRejectedTextResponse(completionResult.error);
@@ -987,13 +1016,13 @@ export async function runChatTurn({
             failureError = 'LLM turn was cancelled without cancellation metadata.';
           }
         } else if (completionResult.status === 'completed' && typeof completionResult.output === 'string') {
-          finalText = completionResult.output;
+          messagesToPersist = handleCompletedOutput(completionResult.output, resumeMessages);
         } else {
           failureError = `LLM turn failed with status ${completionResult.status}.`;
         }
 
         const newMessages = selectNewRuntimeMessages(
-          completionResult.messages ?? [],
+          messagesToPersist,
           completionOptions.messages.length,
         );
         const runtimeMessages = plan ? withoutPlanMessages(newMessages) : newMessages;
@@ -1089,8 +1118,9 @@ export async function runChatTurn({
             case 'completed':
               emitModelResponse(onModelResponse, event.result.raw, undefined);
               if (event.result.status === 'completed' && typeof event.result.output === 'string') {
+                handleCompletedOutput(event.result.output, event.result.messages);
+                if (planContinuation) break;
                 plan?.settle('completed');
-                finalText = event.result.output;
                 if (typeof onStreamChunk === 'function') {
                   const remainingFinalText = finalText.startsWith(streamedAssistantText)
                     ? finalText.slice(streamedAssistantText.length)
@@ -1102,7 +1132,7 @@ export async function runChatTurn({
                 }
                 persistedMessages.push({
                   role: 'assistant',
-                  content: event.result.output,
+                  content: finalText,
                   createdAt: new Date().toISOString(),
                 });
               }
@@ -1146,6 +1176,11 @@ export async function runChatTurn({
               break;
           }
         }
+      }
+
+      if (planContinuation) {
+        completionOptions.messages = planContinuation;
+        continue;
       }
 
       if (failureError || turnCancellation || pendingToolCalls.length === 0) {

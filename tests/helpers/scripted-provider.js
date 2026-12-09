@@ -13,21 +13,26 @@ export async function startScriptedProvider(reply) {
       for await (const chunk of request) payload += chunk;
       const body = JSON.parse(payload);
       requests.push(body);
-      const calls = await reply(body, requests.length - 1);
+      const result = await reply(body, requests.length - 1);
+      const isText = typeof result === 'string';
+      const message = isText
+        ? { role: 'assistant', content: result }
+        : { role: 'assistant', content: null, tool_calls: result };
+      const finishReason = isText ? 'stop' : 'tool_calls';
       const base = { id: 'fixture', created: 1, model: 'fixture' };
       if (!body.stream) {
         response.setHeader('Content-Type', 'application/json');
         response.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [
-          { index: 0, message: { role: 'assistant', content: null, tool_calls: calls }, finish_reason: 'tool_calls' },
+          { index: 0, message, finish_reason: finishReason },
         ] }));
         return;
       }
 
       response.setHeader('Content-Type', 'text/event-stream');
-      const delta = { role: 'assistant', tool_calls: calls.map((call, index) => ({ ...call, index })) };
+      const delta = isText ? message : { role: 'assistant', tool_calls: result.map((call, index) => ({ ...call, index })) };
       for (const choice of [
         { index: 0, delta, finish_reason: null },
-        { index: 0, delta: {}, finish_reason: 'tool_calls' },
+        { index: 0, delta: {}, finish_reason: finishReason },
       ]) {
         response.write('data: ' + JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [choice] }) + '\n\n');
       }

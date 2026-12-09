@@ -93,8 +93,13 @@ For multi-step workspace work, the agent can show a live checklist with the
 current step, verified progress, and a short explanation if the plan changes or
 work stops. Electron shows it in Chat, and the terminal writes progress to
 stderr. The checklist belongs to the current turn and is cleared on a new turn
-or chat switch. Tool approval applies to the work itself. The final reply can
-end with one concrete next step when there is a useful follow-up.
+or chat switch. Tool approval applies to the work itself. After making and
+verifying the requested changes, the agent can finish with one plain-text reply.
+When required plan steps remain, a plain-text response gives the agent another
+chance to continue the current step. The last step can finish from its matching
+tool result. The agent can use `final_answer` to report partial work if it cannot
+continue. The reply can end with one concrete next step when there is a useful
+follow-up.
 
 ## Runtime Settings
 
