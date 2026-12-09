@@ -456,7 +456,9 @@ describe('agent-runtime', () => {
       agentConfig: { provider: 'openai', model: 'gpt-5' },
     });
 
-    const { onCompletedModelBoundary } = complete.mock.calls[0][0];
+    const { onCompletedModelBoundary, messages } = complete.mock.calls[0][0];
+    const system = messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n');
+    expect(system.includes('Call `ask_user_input` on its own')).toBe(humanInputAvailable);
     if (!humanInputAvailable) {
       expect(onCompletedModelBoundary).toBeUndefined();
       return;

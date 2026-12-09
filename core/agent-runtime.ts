@@ -410,6 +410,8 @@ function buildBaseSystemMessages(builtInSystemPrompt, workspaceSystemPrompt, ski
 
 const RUNTIME_CONTROL_TOOL_NAMES = new Set(['final_answer', 'need_user_input', 'blocked']);
 const RUNTIME_HUMAN_INPUT_TOOL_NAME = 'ask_user_input';
+// Only for turns that offer the tool: naming it in other turns invites calls to a missing tool.
+const HUMAN_INPUT_BATCH_INSTRUCTION = 'Call `ask_user_input` on its own, without other tool calls in the same response.';
 
 
 /**
@@ -741,7 +743,9 @@ export async function runChatTurn({
     builtInSystemPrompt,
     workspaceSystemPrompt ?? projectSystemPrompt,
     skillInventory,
-  );
+  ).map((message) => humanInputAvailable
+    ? { ...message, content: `${message.content}\n\n${HUMAN_INPUT_BATCH_INSTRUCTION}` }
+    : message);
   const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate) : undefined;
 
   try {

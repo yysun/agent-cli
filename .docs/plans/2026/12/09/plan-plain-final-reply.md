@@ -147,6 +147,9 @@ Live gemma4:e4b runs showed two prompt regressions; both fixes were measured in 
   `injectToolGuidance` keeps only the loop contract when it is present (pre-existing; reported to
   the user as a follow-up, not changed here). With the line: 5/5.
 - [x] `core/agent-files.ts` prompt and `tests/unit/agent-files.test.js`.
+- [x] CR4 finding 1: turns that offer `ask_user_input` (interactive CLI, TTY one-shot, Electron) get
+      one system line asking for it on its own, since the runtime's human-input hint never reaches
+      `complete()` runs; turns without the tool are not told about it.
 - [x] llm-runtime review nits: `generate()` contract test, no-control-tools mutation recovery text,
       wiki and header notes.
 

@@ -758,6 +758,7 @@ function buildBaseSystemMessages(builtInSystemPrompt, workspaceSystemPrompt, ski
 }
 var RUNTIME_CONTROL_TOOL_NAMES = /* @__PURE__ */ new Set(["final_answer", "need_user_input", "blocked"]);
 var RUNTIME_HUMAN_INPUT_TOOL_NAME = "ask_user_input";
+var HUMAN_INPUT_BATCH_INSTRUCTION = "Call `ask_user_input` on its own, without other tool calls in the same response.";
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -969,7 +970,9 @@ async function runChatTurn({
     builtInSystemPrompt,
     workspaceSystemPrompt ?? projectSystemPrompt,
     skillInventory
-  );
+  ).map((message) => humanInputAvailable ? { ...message, content: `${message.content}
+
+${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
   const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate) : void 0;
   try {
     const persistedMessages = [...chat.messages, pendingUserMessage];
