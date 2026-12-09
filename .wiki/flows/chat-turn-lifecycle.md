@@ -24,7 +24,8 @@ This is the path for a normal local run such as `agent-cli "Summarize this repo"
 5. The CLI loads `AGENTS.md`, skill inventory, and the requested chat.
 6. `createTurnExecutor()` calls `runChatTurn()` in [[model-runner-handoff]].
 7. `core/agent-runtime.ts` validates provider/model settings, creates the `llm-runtime` environment, builds system messages, and runs the completion loop.
-8. Tool calls are handled by `llm-runtime`; terminal `ask_user_input` calls are intercepted by the CLI.
+8. Tool calls are handled by `llm-runtime`; terminal `ask_user_input` calls are intercepted by the CLI. A one-shot run without a terminal does not offer `ask_user_input` (every other built-in stays), so a clarifying question comes back as the reply.
+   The turn ends when the model replies in plain text without tool calls (`defaultTextResponseMode: 'final_text'`), as in Claude Code and Codex. That reply is the output, verbatim. Unfinished plan steps still continue the turn, and `final_answer` remains for partial results.
 9. Completed messages are saved by [[chat-store]] under `.agent-world/chats/{chatId}`.
 10. Optional stream-trace events are saved to the chat's `events.jsonl`.
 
@@ -34,7 +35,7 @@ If the CLI has no positional message, setup still happens and then the process e
 
 ## Streaming Behavior
 
-- Text chunks stream to stdout by default.
+- Text chunks stream to stdout by default. A plain final reply is printed once it is accepted, not token by token.
 - `--stream-off` prints only the final assistant response.
 - Verbose diagnostics and tool traces go to stderr.
 - Empty skill scopes are omitted from verbose startup diagnostics, so the CLI no longer prints `project: none`.

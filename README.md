@@ -94,7 +94,7 @@ current step, verified progress, and a short explanation if the plan changes or
 work stops. Electron shows it in Chat, and the terminal writes progress to
 stderr. The checklist belongs to the current turn and is cleared on a new turn
 or chat switch. Tool approval applies to the work itself. After making and
-verifying the requested changes, the agent can finish with one plain-text reply.
+verifying the requested changes, the agent finishes with one plain-text reply.
 When required plan steps remain, a plain-text response gives the agent another
 chance to continue the current step. The last step can finish from its matching
 tool result. The agent can use `final_answer` to report partial work if it cannot
@@ -109,11 +109,19 @@ Tool permission modes:
 - `ask`: executable tool calls are presented for approval before any tool in the batch runs. The CLI prompts on the terminal; the Electron app renders an in-chat approval card. Denial, dismissal, timeout, malformed approval, or approval callback failure cancels the turn without executing the batch or returning to the model for a retry. When no interactive prompt is available, the turn is cancelled rather than silently approved.
 - `read`: the runtime restricts execution to read-only tools.
 
+A turn ends the way it does in Claude Code and Codex: when the model replies in
+plain text without calling a tool. That reply is the turn's output exactly as
+written, including lines such as `@name` handoffs or tags a host relies on, and it
+is saved once in the chat. With streaming on, the reply is printed when it is
+accepted rather than token by token. Hosts that run `agent-cli` one turn at a time
+(for example llm-router) can read stdout as the agent's reply.
+
 `ask_user_input` is separate from executable approval. It collects clarification or
 preferences, supports custom single-select answers only when a question sets
 `allowOther: true`, and is validated before the model resumes. Skipping, dismissing,
 timing out, or submitting an invalid answer cancels the turn; it never authorizes a
-later tool call.
+later tool call. A one-shot run without a terminal does not offer `ask_user_input`;
+the model asks in its reply instead, and the next message can answer it.
 
 `AGENT_CLI_PAST_MESSAGES` controls how many prior messages are sent to the model. When it is unset, the full persisted conversation is sent; set it to `0` to send none, or to `N` to send the last `N`.
 

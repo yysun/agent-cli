@@ -192,8 +192,8 @@ describe('agent-files', () => {
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Prefer workspace evidence over speculation');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Use available read-only tools before asking the user');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('use `load_skill` when a relevant skill is available');
-    expect(DEFAULT_SYSTEM_PROMPT).toContain('After all requested workspace changes are made and verified, give one plain-text final reply');
-    expect(DEFAULT_SYSTEM_PROMPT).toContain('call the `final_answer` control tool');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('Give your final reply as plain text; it is shown to the user exactly as you write it.');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('Use the `final_answer` control tool only to report a partial result');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Do not reveal secret values by default');
   });
 

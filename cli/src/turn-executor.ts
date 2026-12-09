@@ -499,6 +499,7 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
             lastStreamType = 'tool_result';
           },
         historyMessageLimit,
+        humanInputAvailable: Boolean(inputPrompt),
         handleToolCall: async ({ toolCall, toolName, arguments: toolArguments }) => {
           const request = parseHumanInputRequest(toolName, toolArguments, toolCall.id);
           if (!request) {

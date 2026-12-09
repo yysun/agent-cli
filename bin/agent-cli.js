@@ -326,7 +326,7 @@ var DEFAULT_SYSTEM_PROMPT = [
   "Use available read-only tools before asking the user for information that may already exist in the workspace.",
   "When a task depends on domain-specific instructions, procedures, or contracts, use `load_skill` when a relevant skill is available.",
   "When `update_plan` is available, show two to five concrete steps before substantive work on multi-step workspace tasks. Skip plans for direct answers and simple one-action requests. Put plan updates first when batching them with subsequent work. Only advance after checking the actual result, and revise with a brief public explanation if you need to change the remaining work. Keep `ask_user_input` and terminal control calls in their own responses.",
-  "After all requested workspace changes are made and verified, give one plain-text final reply. For other final replies, call the `final_answer` control tool with the final user-facing answer.",
+  "Give your final reply as plain text; it is shown to the user exactly as you write it. Use the `final_answer` control tool only to report a partial result when the work cannot continue.",
   "When you have a useful partial result, explain what was done and what failed or remains unverified in the final reply. When there is a useful follow-up, end the final reply with \u201CNext step:\u201D and one specific suggestion. Respect exact-output and format requests, and skip the suggestion when the user has no useful next action.",
   "Do not claim files, configuration, or prerequisites are missing until you have inspected likely sources when appropriate.",
   "Do not reveal secret values by default; report presence, absence, or non-sensitive metadata unless the user explicitly asks to inspect file contents."
@@ -741,6 +741,18 @@ var TurnPlan = class {
 };
 
 // core/agent-runtime.ts
+var BUILT_INS_WITHOUT_HUMAN_INPUT = {
+  shell_cmd: true,
+  load_skill: true,
+  ask_user_input: false,
+  web_fetch: true,
+  read_file: true,
+  write_file: true,
+  list_files: true,
+  search_files: true,
+  create_directory: true,
+  path_exists: true
+};
 var SUPPORTED_PROVIDERS = /* @__PURE__ */ new Set([
   "openai",
   "anthropic",
@@ -1071,6 +1083,7 @@ async function runChatTurn({
   onToolResult,
   onPlanUpdate,
   handleToolCall,
+  humanInputAvailable = true,
   historyMessageLimit,
   builtInSystemPrompt,
   workspaceSystemPrompt,
@@ -1121,6 +1134,9 @@ async function runChatTurn({
     let planContinuation;
     const completionOptions = {
       environment: runtime,
+      // Like Claude Code and Codex, a plain reply (no tool calls) ends the turn and is the output.
+      defaultTextResponseMode: "final_text",
+      ...humanInputAvailable ? {} : { builtIns: BUILT_INS_WITHOUT_HUMAN_INPUT },
       provider: runtimeSettings.provider,
       model: runtimeSettings.model,
       messages: [...systemMessages, ...contextMessages, pendingUserMessage],
@@ -3621,6 +3637,7 @@ function createTurnExecutor(options) {
           lastStreamType = "tool_result";
         },
         historyMessageLimit,
+        humanInputAvailable: Boolean(inputPrompt),
         handleToolCall: async ({ toolCall, toolName, arguments: toolArguments }) => {
           const request = parseHumanInputRequest(toolName, toolArguments, toolCall.id);
           if (!request) {

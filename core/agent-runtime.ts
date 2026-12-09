@@ -43,6 +43,7 @@ import {
 } from 'llm-runtime';
 import type {
   AskUserInputCancellationReason,
+  BuiltInToolName,
   LLMChatMessage,
   LLMEnvironmentOptions,
   LLMProviderConfigs,
@@ -154,6 +155,8 @@ type RunChatTurnParams = {
   onToolResult?: (toolResult: { id: string; name: string; result: unknown; arguments?: string; durationMs?: number }) => void;
   onPlanUpdate?: (plan: TurnPlanSnapshot) => void;
   handleToolCall?: RuntimeToolCallHandler;
+  /** False when nobody can answer `ask_user_input` (a one-shot run without a terminal). */
+  humanInputAvailable?: boolean;
   historyMessageLimit?: number;
   builtInSystemPrompt: string;
   workspaceSystemPrompt?: string;
@@ -168,6 +171,21 @@ type RunChatTurnParams = {
   };
   abortSignal?: AbortSignal;
 };
+
+// Object selections are allowlists in llm-runtime, so list every built-in. `satisfies` makes a new
+// runtime built-in a type error here instead of silently disappearing from non-interactive runs.
+const BUILT_INS_WITHOUT_HUMAN_INPUT = {
+  shell_cmd: true,
+  load_skill: true,
+  ask_user_input: false,
+  web_fetch: true,
+  read_file: true,
+  write_file: true,
+  list_files: true,
+  search_files: true,
+  create_directory: true,
+  path_exists: true,
+} satisfies Record<BuiltInToolName, boolean>;
 
 const SUPPORTED_PROVIDERS: Set<LLMProviderName> = new Set([
   'openai',
@@ -710,6 +728,7 @@ export async function runChatTurn({
   onToolResult,
   onPlanUpdate,
   handleToolCall,
+  humanInputAvailable = true,
   historyMessageLimit,
   builtInSystemPrompt,
   workspaceSystemPrompt,
@@ -763,6 +782,9 @@ export async function runChatTurn({
 
     const completionOptions: LLMRuntimeCompleteOptions = {
       environment: runtime,
+      // Like Claude Code and Codex, a plain reply (no tool calls) ends the turn and is the output.
+      defaultTextResponseMode: 'final_text',
+      ...(humanInputAvailable ? {} : { builtIns: BUILT_INS_WITHOUT_HUMAN_INPUT }),
       provider: runtimeSettings.provider,
       model: runtimeSettings.model,
       messages: [...systemMessages, ...contextMessages, pendingUserMessage],

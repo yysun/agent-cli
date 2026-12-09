@@ -317,6 +317,7 @@ describe('agent-runtime', () => {
       }),
     }));
     expect(streamComplete.mock.calls[0][0]).not.toHaveProperty('builtIns');
+    expect(streamComplete.mock.calls[0][0].defaultTextResponseMode).toBe('final_text');
     expect(onStreamChunk).toHaveBeenCalledTimes(2);
     expect(onStreamChunk).toHaveBeenNthCalledWith(1, { reasoningContent: 'Thinking' });
     expect(onStreamChunk).toHaveBeenNthCalledWith(2, { content: 'Hello world' });
@@ -413,6 +414,31 @@ describe('agent-runtime', () => {
     expect(streamComplete.mock.calls[0][0].context).toMatchObject({
       toolPermission: 'read',
     });
+  });
+
+  it('withholds only ask_user_input when no human input is available', async () => {
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    complete.mockResolvedValue({ status: 'completed', output: 'Which city?', messages: [] });
+
+    const { runChatTurn } = await import('../../core/agent-runtime.js');
+    const result = await runChatTurn({
+      chat: { id: 'chat-1', messages: [] },
+      userMessage: 'Plan a trip.',
+      stream: false,
+      humanInputAvailable: false,
+      builtInSystemPrompt: 'System prompt',
+      skillInventory: [],
+      agentConfig: { provider: 'openai', model: 'gpt-5' },
+    });
+
+    const { builtIns, defaultTextResponseMode } = complete.mock.calls[0][0];
+    expect(defaultTextResponseMode).toBe('final_text');
+    expect(builtIns.ask_user_input).toBe(false);
+    const others = Object.entries(builtIns).filter(([name]) => name !== 'ask_user_input');
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.every(([, enabled]) => enabled === true)).toBe(true);
+    expect(result.assistantText).toBe('Which city?');
+    expect(result.messages.filter((message) => message.role === 'assistant')).toHaveLength(1);
   });
 
   it('preserves rejected plain-text final responses as a compatibility fallback', async () => {
