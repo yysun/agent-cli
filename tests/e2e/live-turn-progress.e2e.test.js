@@ -1,6 +1,7 @@
 /** Scripted loopback checks of the built CLI and Electron progress across runtime modes. */
-import { execFile } from 'node:child_process';
-import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { open, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -13,21 +14,27 @@ const project = fileURLToPath(new URL('../../', import.meta.url));
 const execute = promisify(execFile);
 const originalPackage = '{"version":"1.0.0"}';
 const changedPackage = '{"version":"2.0.0"}';
-const change = { label: 'Update the fixture version', kind: 'change' };
-const verify = { label: 'Verify the fixture version', kind: 'command' };
-const inspect = { label: 'Inspect the current version', kind: 'read' };
+const change = { label: 'Update the fixture version', tool: 'write_file', target: './package.json' };
+const inspect = { label: 'Inspect the current version', tool: 'read_file', target: 'package.json' };
 const plan = (...steps) => toolCall('set-plan', 'update_plan', { action: 'set', steps });
 const advance = (id) => toolCall(id, 'update_plan', { action: 'advance' });
 const writePackage = () => toolCall('write-package', 'write_file', { filePath: 'package.json', content: changedPackage });
 const readPackage = () => toolCall('read-package', 'read_file', { filePath: 'package.json' });
 const answer = (content) => toolCall('answer', 'final_answer', { answer: content });
+const checkParameters = (expectedVersion) => [
+  '-e',
+  'const version = JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version; process.exit(version === process.argv[1] ? 0 : 1);',
+  expectedVersion,
+];
+const verify = (expectedVersion = '2.0.0') => ({
+  label: 'Verify the fixture version',
+  tool: 'shell_cmd',
+  target: process.execPath,
+  parameters: checkParameters(expectedVersion),
+});
 const runCheck = (expectedVersion) => toolCall('verify-package', 'shell_cmd', {
   command: process.execPath,
-  parameters: [
-    '-e',
-    'const version = JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version; process.exit(version === process.argv[1] ? 0 : 1);',
-    expectedVersion,
-  ],
+  parameters: checkParameters(expectedVersion),
 });
 
 function runtimeEnv(baseUrl) {
@@ -51,10 +58,28 @@ async function withFixture(rounds, test) {
   try {
     const packageFile = path.join(root, 'package.json');
     await writeFile(packageFile, originalPackage);
-    const run = (message, ...flags) => execute(process.execPath, [
+    const args = (message, flags) => [
       path.join(project, 'bin/agent-cli.js'), '--workspace', root, ...flags, message,
-    ], { cwd: root, env: runtimeEnv(provider.baseUrl), timeout: 12000 });
-    await test({ root, run, packageFile, provider });
+    ];
+    const options = { cwd: root, env: runtimeEnv(provider.baseUrl) };
+    const run = (message, ...flags) => execute(process.execPath, args(message, flags), { ...options, timeout: 12000 });
+    const runCombined = async (message) => {
+      const file = path.join(root, 'terminal-output.txt');
+      const output = await open(file, 'w');
+      try {
+        const child = spawn(process.execPath, args(message, ['--new-chat']), {
+          ...options,
+          stdio: ['ignore', output.fd, output.fd],
+          signal: AbortSignal.timeout(12000),
+        });
+        const [code] = await once(child, 'close');
+        expect(code).toBe(0);
+        return await readFile(file, 'utf8');
+      } finally {
+        await output.close();
+      }
+    };
+    await test({ root, run, runCombined, packageFile, provider });
   } finally {
     await provider.close();
     await removeTestRoot(root);
@@ -82,7 +107,7 @@ it('keeps exact direct answers to a single round and gives the model conditional
 it('shows failed verification and replays real tool history without plan metadata', async () => {
   const final = 'Updated the fixture. Verification failed.\n\nNext step: Inspect the verification script.';
   await withFixture([
-    [plan(change, verify), writePackage()],
+    [plan(change, verify('3.0.0')), writePackage()],
     [advance('finish-write'), runCheck('3.0.0')],
     [advance('invalid-finish-check')],
     (request) => {
@@ -126,7 +151,7 @@ it('shows failed verification and replays real tool history without plan metadat
 it('finishes a passing verification at a cost of one extra model round', async () => {
   await withFixture([
     [writePackage()], [runCheck('2.0.0')], [answer('Verified.')],
-    [plan(change, verify), writePackage()],
+    [plan(change, verify()), writePackage()],
     [advance('finish-write'), runCheck('2.0.0')],
     [advance('finish-check')],
     [answer('Verified.')],
@@ -146,7 +171,7 @@ it('finishes a passing verification at a cost of one extra model round', async (
 it.each(['streaming', 'stream-off'])('does not advance after a malformed batch (%s)', async (mode) => {
   const flags = mode === 'stream-off' ? ['--stream-off'] : [];
   await withFixture([
-    [plan(change, verify), writePackage()],
+    [plan(change, verify()), writePackage()],
     [toolCall('malformed', 'write_file', '[]')],
     [advance('unsafe-advance')],
     (request) => {
@@ -176,7 +201,7 @@ it('lets a read-only plan progress and rejects a write under the existing read p
 
 it('requires evidence that matches the active step', async () => {
   await withFixture([
-    [plan(change, verify), readPackage()],
+    [plan(change, verify()), readPackage()],
     [advance('unsupported-advance')],
     (request) => {
       expect(request.messages.find((message) => message.tool_call_id === 'unsupported-advance')?.content)
@@ -191,10 +216,43 @@ it('requires evidence that matches the active step', async () => {
   });
 });
 
+it('requires the declared file target even when a different write succeeds', async () => {
+  await withFixture([
+    [plan(change, verify()), toolCall('wrong-file', 'write_file', { filePath: 'unrelated.txt', content: 'written' })],
+    [advance('wrong-target-advance')],
+    [answer('The requested package was not changed.')],
+  ], async ({ run, packageFile, root }) => {
+    const result = await run('Update and verify the package.', '--new-chat');
+    expect(result.stderr).toContain('Update the fixture version [Unfinished]');
+    expect(await readFile(packageFile, 'utf8')).toBe(originalPackage);
+    expect(await readFile(path.join(root, 'unrelated.txt'), 'utf8')).toBe('written');
+  });
+});
+
+it('rejects a successful but different verification command and settles before the final reply', async () => {
+  const final = 'Version updated.\n\nNext step: Run the version check.';
+  await withFixture([
+    [plan(change, verify()), writePackage()],
+    [advance('finish-write'), toolCall('version-command', 'shell_cmd', { command: process.execPath, parameters: ['--version'] })],
+    [advance('wrong-command-advance')],
+    (request) => {
+      expect(request.messages.find((message) => message.tool_call_id === 'version-command')?.content).toContain('exit_code: 0');
+      expect(request.messages.find((message) => message.tool_call_id === 'wrong-command-advance')?.content)
+        .toContain('"accepted":false');
+      return [answer(final)];
+    },
+  ], async ({ runCombined }) => {
+    const terminal = await runCombined('Update and verify the package.');
+    expect(terminal).toContain('Verify the fixture version [Unfinished]');
+    expect(terminal).not.toContain('Verify the fixture version [Completed]');
+    expect(terminal.endsWith(final + '\n')).toBe(true);
+  });
+});
+
 it('keeps completed work and explains a revision after a failed check', async () => {
   const reason = 'The build script failed, so inspect the updated file directly.';
   await withFixture([
-    [plan(change, verify), writePackage()],
+    [plan(change, verify('3.0.0')), writePackage()],
     [advance('finish-write'), runCheck('3.0.0')],
     [toolCall('revise', 'update_plan', { action: 'revise', steps: [inspect], reason }), readPackage()],
     [advance('finish-revised-inspection')],

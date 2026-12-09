@@ -212,6 +212,7 @@ function loadPersistedRuntimeConfig() {
 }
 
 // core/agent-runtime.ts
+import { resolve as resolvePath } from "node:path";
 import {
   complete,
   createAskUserInputResult,
@@ -492,7 +493,15 @@ function buildSkillInventoryMessage(skills) {
 
 // core/turn-plan.ts
 var PLAN_TOOL_NAME = "update_plan";
-var STEP_KINDS = ["read", "change", "command"];
+var WORKSPACE_TOOLS = [
+  "read_file",
+  "list_files",
+  "search_files",
+  "path_exists",
+  "write_file",
+  "create_directory",
+  "shell_cmd"
+];
 var STEP_STATUS_LABELS = {
   pending: "Planned",
   working: "Working",
@@ -530,31 +539,34 @@ function readSteps(value, minimum) {
   for (const item of value) {
     const definition = record(item);
     const label = publicText(definition?.label, 120);
-    const kind = STEP_KINDS.find((candidate) => candidate === definition?.kind);
-    if (!label || !kind) return void 0;
-    steps.push({ label, kind });
+    const tool = WORKSPACE_TOOLS.find((candidate) => candidate === definition?.tool);
+    const target = String(definition?.target ?? "").trim();
+    const parameters = definition?.parameters ?? [];
+    const directory = String(definition?.directory ?? ".").trim();
+    const pattern = String(definition?.pattern ?? "").trim();
+    if (!label || !tool || !target || !directory || !Array.isArray(parameters) || parameters.length > 40 || !parameters.every((part) => typeof part === "string") || tool === "search_files" && !pattern) return void 0;
+    steps.push({ label, status: "pending", evidence: { tool, target, parameters, directory, pattern } });
   }
   return steps;
 }
-function resultKind(name, result) {
+function confirmsSuccess(name, result) {
   const data = readResult(result);
-  if (data?.ok === false || data?.status === "error" || data?.status === "failed") return void 0;
+  if (data?.ok === false || data?.status === "error" || data?.status === "failed") return false;
   switch (name) {
     case "read_file":
-      return typeof data?.filePath === "string" && typeof data.content === "string" ? "read" : void 0;
+      return typeof data?.filePath === "string" && typeof data.content === "string";
     case "list_files":
     case "search_files":
-      return Array.isArray(data?.entries) ? "read" : void 0;
+      return Array.isArray(data?.entries);
     case "path_exists":
-      return typeof data?.exists === "boolean" ? "read" : void 0;
+      return typeof data?.exists === "boolean";
     case "write_file":
     case "create_directory":
-      return data?.ok === true && data.status === "success" ? "change" : void 0;
+      return data?.ok === true && data.status === "success";
     case "shell_cmd":
-      if (data?.ok === true && data.exit_code === 0) return "command";
-      return typeof result === "string" && /^status: success\r?\nexit_code: 0\r?\n/u.test(result) ? "command" : void 0;
+      return data?.ok === true && data.exit_code === 0 || typeof result === "string" && /^status: success\r?\nexit_code: 0\r?\n/u.test(result);
     default:
-      return void 0;
+      return false;
   }
 }
 function describeToolFailureArtifact(content) {
@@ -566,10 +578,12 @@ function describeToolFailureArtifact(content) {
   return "A tool did not confirm success for this step.";
 }
 var TurnPlan = class {
-  constructor(publish) {
+  constructor(publish, resolvePath2) {
     this.publish = publish;
+    this.resolvePath = resolvePath2;
   }
   publish;
+  resolvePath;
   steps = [];
   status = "running";
   reason;
@@ -585,7 +599,7 @@ var TurnPlan = class {
     return {
       name: PLAN_TOOL_NAME,
       evidenceKind: "none",
-      description: "Show the user a short checklist for a multi-step workspace turn. Use set(steps) before work, advance after seeing successful results for the current step, and revise(steps,reason) to replace unfinished steps when scope changes or a step fails. The first step starts immediately. An advance activates the next step. Each step is {label,kind}: read for workspace reads, change for file or directory changes, command for shell work or verification. Make labels concrete about what the tool can establish. State revision reasons in one public sentence. A plan update can precede the next work call in the same response.",
+      description: "Show a short checklist for a multi-step workspace turn. Use set(steps) before work, advance after seeing the declared operation succeed, and revise(steps,reason) to replace unfinished work when scope changes or a step fails. The first step starts immediately. An advance activates the next step. Each step declares {label,tool,target}: target is the exact path or shell executable. For shell_cmd include the exact parameters in order and directory if set. For search_files include the exact pattern. Keep public labels and revision reasons concise. A plan update can precede the next work call in the same response.",
       parameters: {
         type: "object",
         properties: {
@@ -598,9 +612,13 @@ var TurnPlan = class {
               type: "object",
               properties: {
                 label: { type: "string", minLength: 1, maxLength: 120 },
-                kind: { type: "string", enum: [...STEP_KINDS] }
+                tool: { type: "string", enum: [...WORKSPACE_TOOLS] },
+                target: { type: "string", minLength: 1 },
+                parameters: { type: "array", maxItems: 40, items: { type: "string" } },
+                directory: { type: "string", minLength: 1 },
+                pattern: { type: "string", minLength: 1 }
               },
-              required: ["label", "kind"],
+              required: ["label", "tool", "target"],
               additionalProperties: false
             }
           },
@@ -616,7 +634,7 @@ var TurnPlan = class {
     this.publish({
       status: this.status,
       reason: this.reason,
-      steps: this.steps.map((step) => ({ ...step }))
+      steps: this.steps.map(({ label, status, detail }) => ({ label, status, detail }))
     });
   }
   activateNext() {
@@ -637,7 +655,7 @@ var TurnPlan = class {
       if ("reason" in args || this.exists || this.workStarted || !steps) {
         return { accepted: false, error: "Set two to five steps once, before starting substantive work." };
       }
-      this.steps = steps.map((step) => ({ ...step, status: "pending" }));
+      this.steps = steps;
       this.activateNext();
     } else if (args.action === "revise") {
       const steps = readSteps(args.steps, 1);
@@ -648,7 +666,7 @@ var TurnPlan = class {
       for (const step of this.steps) {
         if (step.status === "pending" || step.status === "working") step.status = "revised";
       }
-      this.steps.push(...steps.map((step) => ({ ...step, status: "pending" })));
+      this.steps.push(...steps);
       this.reason = reason;
       this.activateNext();
     } else {
@@ -657,17 +675,26 @@ var TurnPlan = class {
     this.snapshot();
     return { accepted: true };
   }
-  observeTool(name, result) {
+  matches(expected, name, args) {
+    if (expected.tool !== name) return false;
+    if (name === "shell_cmd") {
+      const parameters = Array.isArray(args.parameters) ? args.parameters : [];
+      return expected.target === String(args.command ?? "").trim() && this.resolvePath(expected.directory) === this.resolvePath(String(args.directory ?? ".").trim() || ".") && expected.parameters.length === parameters.length && expected.parameters.every((part, index) => part === parameters[index]);
+    }
+    const fileTool = name === "read_file" || name === "write_file";
+    const target = String((fileTool ? args.filePath ?? args.path : args.path) ?? ".").trim() || ".";
+    return this.resolvePath(expected.target) === this.resolvePath(target) && (name !== "search_files" || expected.pattern === String(args.pattern ?? "").trim());
+  }
+  observeTool(name, args, result) {
     this.workStarted = true;
     if (!this.active) {
       if (this.exists) this.untrackedWork = true;
       return;
     }
-    const kind = resultKind(name, result);
-    if (!kind) {
+    if (!confirmsSuccess(name, result)) {
       const detail = name === "shell_cmd" ? "A command failed or did not report a successful exit." : "A tool did not confirm success for this step.";
       this.noteFailure(detail);
-    } else if (kind === this.active.kind) {
+    } else if (this.matches(this.active.evidence, name, args)) {
       this.matchingResult = true;
     }
   }
@@ -1055,7 +1082,7 @@ async function runChatTurn({
     workspaceSystemPrompt ?? projectSystemPrompt,
     skillInventory
   );
-  const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate) : void 0;
+  const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate, (target) => resolvePath(WORKSPACE_ROOT, target)) : void 0;
   try {
     const persistedMessages = [...chat.messages, pendingUserMessage];
     const publicMessages = () => plan ? withoutPlanMessages(persistedMessages) : persistedMessages;
@@ -1136,7 +1163,7 @@ async function runChatTurn({
           });
           if (plan && isSubstantiveTool(toolName)) {
             const result = handlerResult?.handled ? handlerResult.result : await executeDefault();
-            plan.observeTool(toolName, result);
+            plan.observeTool(toolName, parsedArguments, result);
             return { handled: true, result };
           }
           return handlerResult?.handled ? { handled: true, result: handlerResult.result } : { handled: false };
@@ -1309,6 +1336,7 @@ async function runChatTurn({
               }
               break;
             case "answer_delta":
+              plan?.settle("completed");
               streamedAssistantText += event.delta;
               if (typeof onStreamChunk === "function") {
                 onStreamChunk({ content: event.delta });
@@ -1365,6 +1393,7 @@ async function runChatTurn({
             case "completed":
               emitModelResponse(onModelResponse, event.result.raw, void 0);
               if (event.result.status === "completed" && typeof event.result.output === "string") {
+                plan?.settle("completed");
                 finalText = event.result.output;
                 if (typeof onStreamChunk === "function") {
                   const remainingFinalText = finalText.startsWith(streamedAssistantText) ? finalText.slice(streamedAssistantText.length) : streamedAssistantText ? "" : finalText;
@@ -1428,6 +1457,7 @@ async function runChatTurn({
       }
     }
     if (!turnCancellation && !finalText.trim() && fallbackRejectedText) {
+      plan?.settle("unfinished");
       finalText = fallbackRejectedText;
       if (typeof onStreamChunk === "function" && !streamedAssistantText) {
         streamedAssistantText = fallbackRejectedText;

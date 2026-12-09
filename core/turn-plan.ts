@@ -3,8 +3,10 @@ import type { LLMToolDefinition } from 'llm-runtime';
 
 export const PLAN_TOOL_NAME = 'update_plan';
 
-const STEP_KINDS = ['read', 'change', 'command'] as const;
-type StepKind = typeof STEP_KINDS[number];
+const WORKSPACE_TOOLS = [
+  'read_file', 'list_files', 'search_files', 'path_exists', 'write_file', 'create_directory', 'shell_cmd',
+] as const;
+type WorkspaceTool = typeof WORKSPACE_TOOLS[number];
 type StepStatus = 'pending' | 'working' | 'completed' | 'unfinished' | 'revised' | 'stopped';
 type PlanStatus = 'running' | 'waiting' | 'completed' | 'unfinished' | 'stopped';
 
@@ -25,8 +27,15 @@ export const PLAN_STATUS_LABELS: Record<PlanStatus, string> = {
   stopped: 'Plan stopped',
 };
 
-type StepDefinition = { label: string; kind: StepKind };
-type PlanStep = StepDefinition & { status: StepStatus; detail?: string };
+type StepEvidence = {
+  tool: WorkspaceTool;
+  target: string;
+  parameters: string[];
+  directory: string;
+  pattern: string;
+};
+type PlanStep = { label: string; status: StepStatus; detail?: string };
+type TrackedStep = PlanStep & { evidence: StepEvidence };
 export type TurnPlanSnapshot = {
   status: PlanStatus;
   reason?: string;
@@ -55,42 +64,47 @@ function publicText(value: unknown, maxLength: number): string {
   return text.length <= maxLength ? text : '';
 }
 
-function readSteps(value: unknown, minimum: number): StepDefinition[] | undefined {
+function readSteps(value: unknown, minimum: number): TrackedStep[] | undefined {
   if (!Array.isArray(value) || value.length < minimum || value.length > 5) return undefined;
 
-  const steps: StepDefinition[] = [];
+  const steps: TrackedStep[] = [];
   for (const item of value) {
     const definition = record(item);
     const label = publicText(definition?.label, 120);
-    const kind = STEP_KINDS.find((candidate) => candidate === definition?.kind);
-    if (!label || !kind) return undefined;
-    steps.push({ label, kind });
+    const tool = WORKSPACE_TOOLS.find((candidate) => candidate === definition?.tool);
+    const target = String(definition?.target ?? '').trim();
+    const parameters = definition?.parameters ?? [];
+    const directory = String(definition?.directory ?? '.').trim();
+    const pattern = String(definition?.pattern ?? '').trim();
+    if (!label || !tool || !target || !directory || !Array.isArray(parameters)
+      || parameters.length > 40 || !parameters.every((part) => typeof part === 'string')
+      || (tool === 'search_files' && !pattern)) return undefined;
+
+    steps.push({ label, status: 'pending', evidence: { tool, target, parameters, directory, pattern } });
   }
   return steps;
 }
 
-function resultKind(name: string, result: unknown): StepKind | undefined {
+function confirmsSuccess(name: string, result: unknown): boolean {
   const data = readResult(result);
-  if (data?.ok === false || data?.status === 'error' || data?.status === 'failed') return undefined;
+  if (data?.ok === false || data?.status === 'error' || data?.status === 'failed') return false;
 
   switch (name) {
     case 'read_file':
-      return typeof data?.filePath === 'string' && typeof data.content === 'string' ? 'read' : undefined;
+      return typeof data?.filePath === 'string' && typeof data.content === 'string';
     case 'list_files':
     case 'search_files':
-      return Array.isArray(data?.entries) ? 'read' : undefined;
+      return Array.isArray(data?.entries);
     case 'path_exists':
-      return typeof data?.exists === 'boolean' ? 'read' : undefined;
+      return typeof data?.exists === 'boolean';
     case 'write_file':
     case 'create_directory':
-      return data?.ok === true && data.status === 'success' ? 'change' : undefined;
+      return data?.ok === true && data.status === 'success';
     case 'shell_cmd':
-      if (data?.ok === true && data.exit_code === 0) return 'command';
-      return typeof result === 'string' && /^status: success\r?\nexit_code: 0\r?\n/u.test(result)
-        ? 'command'
-        : undefined;
+      return (data?.ok === true && data.exit_code === 0)
+        || (typeof result === 'string' && /^status: success\r?\nexit_code: 0\r?\n/u.test(result));
     default:
-      return undefined;
+      return false;
   }
 }
 
@@ -106,16 +120,19 @@ export function describeToolFailureArtifact(content: string): string | undefined
 }
 
 export class TurnPlan {
-  private steps: PlanStep[] = [];
+  private steps: TrackedStep[] = [];
   private status: PlanStatus = 'running';
   private reason: string | undefined;
-  private active: PlanStep | undefined;
+  private active: TrackedStep | undefined;
   private workStarted = false;
   private untrackedWork = false;
   private matchingResult = false;
   private proposalCount = 0;
 
-  constructor(private readonly publish: (snapshot: TurnPlanSnapshot) => void) {}
+  constructor(
+    private readonly publish: (snapshot: TurnPlanSnapshot) => void,
+    private readonly resolvePath: (target: string) => string,
+  ) {}
 
   get exists(): boolean {
     return this.steps.length > 0;
@@ -125,7 +142,7 @@ export class TurnPlan {
     return {
       name: PLAN_TOOL_NAME,
       evidenceKind: 'none',
-      description: 'Show the user a short checklist for a multi-step workspace turn. Use set(steps) before work, advance after seeing successful results for the current step, and revise(steps,reason) to replace unfinished steps when scope changes or a step fails. The first step starts immediately. An advance activates the next step. Each step is {label,kind}: read for workspace reads, change for file or directory changes, command for shell work or verification. Make labels concrete about what the tool can establish. State revision reasons in one public sentence. A plan update can precede the next work call in the same response.',
+      description: 'Show a short checklist for a multi-step workspace turn. Use set(steps) before work, advance after seeing the declared operation succeed, and revise(steps,reason) to replace unfinished work when scope changes or a step fails. The first step starts immediately. An advance activates the next step. Each step declares {label,tool,target}: target is the exact path or shell executable. For shell_cmd include the exact parameters in order and directory if set. For search_files include the exact pattern. Keep public labels and revision reasons concise. A plan update can precede the next work call in the same response.',
       parameters: {
         type: 'object',
         properties: {
@@ -138,9 +155,13 @@ export class TurnPlan {
               type: 'object',
               properties: {
                 label: { type: 'string', minLength: 1, maxLength: 120 },
-                kind: { type: 'string', enum: [...STEP_KINDS] },
+                tool: { type: 'string', enum: [...WORKSPACE_TOOLS] },
+                target: { type: 'string', minLength: 1 },
+                parameters: { type: 'array', maxItems: 40, items: { type: 'string' } },
+                directory: { type: 'string', minLength: 1 },
+                pattern: { type: 'string', minLength: 1 },
               },
-              required: ['label', 'kind'],
+              required: ['label', 'tool', 'target'],
               additionalProperties: false,
             },
           },
@@ -157,7 +178,7 @@ export class TurnPlan {
     this.publish({
       status: this.status,
       reason: this.reason,
-      steps: this.steps.map((step) => ({ ...step })),
+      steps: this.steps.map(({ label, status, detail }) => ({ label, status, detail })),
     });
   }
 
@@ -181,7 +202,7 @@ export class TurnPlan {
       if ('reason' in args || this.exists || this.workStarted || !steps) {
         return { accepted: false, error: 'Set two to five steps once, before starting substantive work.' };
       }
-      this.steps = steps.map((step) => ({ ...step, status: 'pending' }));
+      this.steps = steps;
       this.activateNext();
     } else if (args.action === 'revise') {
       const steps = readSteps(args.steps, 1);
@@ -192,7 +213,7 @@ export class TurnPlan {
       for (const step of this.steps) {
         if (step.status === 'pending' || step.status === 'working') step.status = 'revised';
       }
-      this.steps.push(...steps.map((step): PlanStep => ({ ...step, status: 'pending' })));
+      this.steps.push(...steps);
       this.reason = reason;
       this.activateNext();
     } else {
@@ -203,20 +224,36 @@ export class TurnPlan {
     return { accepted: true };
   }
 
-  observeTool(name: string, result: unknown): void {
+  private matches(expected: StepEvidence, name: string, args: Record<string, unknown>): boolean {
+    if (expected.tool !== name) return false;
+
+    if (name === 'shell_cmd') {
+      const parameters = Array.isArray(args.parameters) ? args.parameters : [];
+      return expected.target === String(args.command ?? '').trim()
+        && this.resolvePath(expected.directory) === this.resolvePath(String(args.directory ?? '.').trim() || '.')
+        && expected.parameters.length === parameters.length
+        && expected.parameters.every((part, index) => part === parameters[index]);
+    }
+
+    const fileTool = name === 'read_file' || name === 'write_file';
+    const target = String((fileTool ? args.filePath ?? args.path : args.path) ?? '.').trim() || '.';
+    return this.resolvePath(expected.target) === this.resolvePath(target)
+      && (name !== 'search_files' || expected.pattern === String(args.pattern ?? '').trim());
+  }
+
+  observeTool(name: string, args: Record<string, unknown>, result: unknown): void {
     this.workStarted = true;
     if (!this.active) {
       if (this.exists) this.untrackedWork = true;
       return;
     }
 
-    const kind = resultKind(name, result);
-    if (!kind) {
+    if (!confirmsSuccess(name, result)) {
       const detail = name === 'shell_cmd'
         ? 'A command failed or did not report a successful exit.'
         : 'A tool did not confirm success for this step.';
       this.noteFailure(detail);
-    } else if (kind === this.active.kind) {
+    } else if (this.matches(this.active.evidence, name, args)) {
       this.matchingResult = true;
     }
   }

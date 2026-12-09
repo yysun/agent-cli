@@ -32,6 +32,7 @@
  * - 2026-05-16: Migrated the host adapter to the `llm-runtime` 0.5.0 completion loop API.
  * - 2026-05-23: Added a CLI tool-call handler hook for terminal-native user input tools.
  */
+import { resolve as resolvePath } from 'node:path';
 import {
   complete,
   createAskUserInputResult,
@@ -738,7 +739,7 @@ export async function runChatTurn({
     workspaceSystemPrompt ?? projectSystemPrompt,
     skillInventory,
   );
-  const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate) : undefined;
+  const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate, (target) => resolvePath(WORKSPACE_ROOT, target)) : undefined;
 
   try {
     const persistedMessages = [...chat.messages, pendingUserMessage];
@@ -827,7 +828,7 @@ export async function runChatTurn({
             });
             if (plan && isSubstantiveTool(toolName)) {
               const result = handlerResult?.handled ? handlerResult.result : await executeDefault();
-              plan.observeTool(toolName, result);
+              plan.observeTool(toolName, parsedArguments, result);
               return { handled: true, result };
             }
             return handlerResult?.handled
@@ -1029,6 +1030,9 @@ export async function runChatTurn({
               }
               break;
             case 'answer_delta':
+              // llm-runtime emits this only after accepting the final answer.
+              // Print settled progress before either terminal stream writes it.
+              plan?.settle('completed');
               streamedAssistantText += event.delta;
               if (typeof onStreamChunk === 'function') {
                 onStreamChunk({ content: event.delta });
@@ -1085,6 +1089,7 @@ export async function runChatTurn({
             case 'completed':
               emitModelResponse(onModelResponse, event.result.raw, undefined);
               if (event.result.status === 'completed' && typeof event.result.output === 'string') {
+                plan?.settle('completed');
                 finalText = event.result.output;
                 if (typeof onStreamChunk === 'function') {
                   const remainingFinalText = finalText.startsWith(streamedAssistantText)
@@ -1153,6 +1158,7 @@ export async function runChatTurn({
     }
 
     if (!turnCancellation && !finalText.trim() && fallbackRejectedText) {
+      plan?.settle('unfinished');
       finalText = fallbackRejectedText;
       if (typeof onStreamChunk === 'function' && !streamedAssistantText) {
         streamedAssistantText = fallbackRejectedText;

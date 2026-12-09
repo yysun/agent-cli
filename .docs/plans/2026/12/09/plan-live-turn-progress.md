@@ -2,7 +2,7 @@
 
 Story base `e15d34f6c8d84e525f297b59dfb58f384434b5f9`.
 
-Use one turn-local `update_plan` metadata tool in the existing runtime, with an ordered checklist and a single active step. Model proposals create, advance or revise work. Each step declares its outcome category (workspace read, change, or command verification), and the host admits an advance only after observing a matching successful tool result with no failed or unverified substantive attempts in the step. Keep completed work on revision and retire replaced work with a short reason. Use the next completed-model boundary to read settled preflight failure artifacts for the previous batch in both completion modes, avoiding guesses from truncated responses. Reject mixed plan/work plus `ask_user_input` batches before they can reach host input handling. Use the existing host lifecycle to settle failure, cancellation and clarification. Status is derived in memory from accepted proposals and observed execution. Plan events and metadata tool messages are omitted from durable history.
+Use one turn-local `update_plan` metadata tool in the existing runtime, with an ordered checklist and a single active step. Model proposals create, advance or revise work. Each step declares one required operation with its tool and target. For shell work, include the exact executable, arguments and working directory. For a workspace search, include its root and pattern. Auxiliary calls can share a step. The host compares the actual invocation to that operation before admitting an advance, and requires no failed or unverified substantive attempts in the step. The checklist only displays the public label and outcome. A checkmark confirms the declared operation ran successfully. Keep completed work on revision and retire replaced work with a short reason. Use the next completed-model boundary to read settled preflight failure artifacts for the previous batch in both completion modes, avoiding guesses from truncated responses. Reject mixed plan/work plus `ask_user_input` batches before they can reach host input handling. Use the existing host lifecycle to settle failure, cancellation and clarification. Status is derived in memory from accepted proposals and observed execution. Plan events and metadata tool messages are omitted from durable history.
 
 Apply approval exemption only to the host-owned metadata tool. Real actions keep the complete existing approval batch semantics. A batched plan executes before the following substantive tool once the runtime approves the batch. If the initial batch is denied, no checklist or work from that batch runs. An existing checklist settles on later denial. Existing tool execution and validation remain responsible for the work. A final plan advance may require one extra model round because terminal handoffs must stand alone. Add next-step guidance to the common final-answer prompt; keep it in the existing user-facing reply.
 
@@ -14,7 +14,7 @@ No schema, dependency or user configuration changes. The main risks are classify
 
 - [x] Probe installed 0.10.0 with the production adapter seam. Confirm serial metadata/action execution in a batch, pre-execution batch approval, rejection without side effects, tool result shapes, and metadata tool choice under read-only permission. Stop and revisit the design if existing runtime hooks cannot preserve these behaviors.
 - [x] Implement ordered, bounded plan proposals and receipt-driven advancement in `core`, with shared adapter hooks for streaming and non-streaming turns. Cover malformed batches, result failures, lifecycle settlement and durable-history filtering.
-- [x] Update built-in guidance for useful plans, evidence, short explanations and a conditional final next step.
+- [x] Update built-in guidance for useful plans, evidence, short explanations and a conditional final next step. Publish terminal progress before accepted streamed answer text to keep terminal narration out of the final reply.
 
 ### 2. Show progress in both clients
 
@@ -31,3 +31,9 @@ AR risk: non-low — coordinates runtime evidence, approvals, cancellation and s
 AR review round: 2; reviewer: reused.
 
 Installed-runtime loopback probe passed. Ask approval preceded metadata and file work, denial executed neither, and read mode executed the metadata while rejecting the write. The probe used the actual streaming and complete entry points with synthetic responses.
+
+## Implementation milestone
+
+`b50c450` implements shared progress, both displays, next-step guidance and the built entry point. Syntax and build checks, the Electron build, and 10 scripted CLI/Electron scenarios passed before the milestone commit.
+
+CR round 1 reproduced false completion after a same-category file write or command. Require the declared file/search target or exact shell invocation and publish terminal progress before the streamed reply. The revised architecture passed round 3 with the same reviewer. The CLI syntax/build check, Electron build, and 12 scripted entry-point scenarios passed after the correction.
