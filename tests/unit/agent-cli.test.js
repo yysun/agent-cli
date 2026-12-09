@@ -277,6 +277,77 @@ describe('agent-cli entrypoint', () => {
     expect(() => parseArguments(['--new-agent', 'research'])).toThrow('Unknown flag: --new-agent');
   });
 
+  it('parses --chat-id with the usual options and preserves escaped messages', async () => {
+    const { parseArguments } = await loadCliModule();
+
+    expect(parseArguments([
+      '--workspace', '/tmp/workspace-a', '--chat-id=saved-chat', '--stream-off', '--', '--next', 'step',
+    ])).toMatchObject({
+      workspaceRoot: '/tmp/workspace-a',
+      chatId: 'saved-chat',
+      streamOff: true,
+      message: '--next step',
+    });
+    expect(parseArguments(['exec', 'resume'])).toMatchObject({ message: 'exec resume' });
+  });
+
+  it.each([
+    [['--chat-id'], 'Missing value for flag: --chat-id'],
+    [['--chat-id=', 'hello'], 'Missing value for flag: --chat-id'],
+    [['--chat-id', 'saved-chat'], 'requires a follow-up message'],
+    [['--chat-id', 'saved-chat', '  '], 'requires a follow-up message'],
+    [['--chat-id', 'saved-chat', 'hello', '--new-chat'], 'Cannot combine --chat-id with --new-chat'],
+  ])('rejects invalid resume arguments %j', async (argv, error) => {
+    const { parseArguments } = await loadCliModule();
+    expect(() => parseArguments(argv)).toThrow(error);
+  });
+
+  it('resumes the named chat in the selected workspace and persists the follow-up there', async () => {
+    applyMinimalRuntimeEnvironment();
+    const rootPath = await createTestRoot();
+    rootsToClean.push(rootPath);
+    const runChatTurn = vi.fn(async ({ chat, userMessage }) => ({
+      assistantText: 'reply',
+      messages: [
+        ...chat.messages,
+        { role: 'user', content: userMessage },
+        { role: 'assistant', content: 'reply' },
+      ],
+    }));
+    const { main } = await loadCliModule(undefined, { runtimeClient: { runChatTurn } });
+    const workspaceArgs = ['--workspace', rootPath, '--stream-off'];
+    const chatRoot = path.join(rootPath, '.agent-world', 'chats');
+    const currentPath = path.join(chatRoot, 'current.json');
+
+    await main([...workspaceArgs, '--new-chat', 'first history'], createIoCapture());
+    const { chatId: firstId } = await readJson(currentPath);
+    await main([...workspaceArgs, '--new-chat', 'second history'], createIoCapture());
+    const { chatId: secondId } = await readJson(currentPath);
+    expect(secondId).not.toBe(firstId);
+    const secondMessagesPath = path.join(chatRoot, secondId, 'messages.jsonl');
+    const secondMessages = await readFile(secondMessagesPath, 'utf8');
+
+    await expect(main([...workspaceArgs, '--chat-id', 'absent-chat', 'hello'], createIoCapture()))
+      .rejects.toThrow('Missing chat session file');
+    await expect(main([...workspaceArgs, '--chat-id', '../outside', 'hello'], createIoCapture()))
+      .rejects.toThrow('Invalid chat ID');
+    expect(runChatTurn).toHaveBeenCalledTimes(2);
+    expect(await readJson(currentPath)).toMatchObject({ chatId: secondId });
+
+    const io = createIoCapture();
+    await main([...workspaceArgs, '--chat-id', firstId, 'Follow-up message'], io);
+
+    expect(runChatTurn).toHaveBeenCalledTimes(3);
+    expect(io.getStdout()).toContain('reply');
+    expect(await readJson(currentPath)).toMatchObject({ chatId: firstId });
+    const firstMessages = await readFile(path.join(chatRoot, firstId, 'messages.jsonl'), 'utf8');
+    expect(firstMessages.trim().split('\n').map((line) => JSON.parse(line).content)).toEqual([
+      'first history', 'reply', 'Follow-up message', 'reply',
+    ]);
+    expect(await readFile(secondMessagesPath, 'utf8')).toBe(secondMessages);
+    expect((await readdir(chatRoot)).sort()).toEqual([firstId, secondId, 'current.json'].sort());
+  });
+
   it('passes AGENTS.md prompt, skill inventory, and env runtime defaults into the turn', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);

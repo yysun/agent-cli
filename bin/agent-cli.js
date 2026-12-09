@@ -3403,7 +3403,7 @@ function normalizeNumberedOptionReply(chat, input) {
 }
 function usageText() {
   return [
-    "Usage: agent-cli [--workspace <path>] [--new-chat] [--verbose] [--stream-off] [runtime options] <message>",
+    "Usage: agent-cli [--workspace <path>] [--new-chat | --chat-id <chat-id>] [--verbose] [--stream-off] [runtime options] <message>",
     "",
     "Runtime options override AGENT_CLI_PROVIDER and AGENT_CLI_MODEL from .env when provided:",
     "  --provider <name>                 --model <name>",
@@ -3415,6 +3415,7 @@ function usageText() {
     "",
     "Examples:",
     '  agent-cli --new-chat "Map my next financial move"',
+    '  agent-cli --chat-id "$CHAT_ID" "Follow-up message"',
     '  agent-cli "What should I do first?"',
     '  agent-cli --verbose "What should I do first?"',
     '  agent-cli --stream-off "What should I do first?"',
@@ -3495,6 +3496,7 @@ function isCliEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url
 }
 function parseArguments(argv) {
   let newChat = false;
+  let chatId;
   let streamOff = false;
   let help = false;
   let verbose = false;
@@ -3572,6 +3574,12 @@ function parseArguments(argv) {
       const rawFlagName = equalsIndex >= 0 ? flagBody.slice(0, equalsIndex) : flagBody;
       const inlineValue = equalsIndex >= 0 ? flagBody.slice(equalsIndex + 1) : void 0;
       const flagName = normalizeFlagName(rawFlagName);
+      if (flagName === "chat-id") {
+        const result = readFlagValue(argv, index, inlineValue, flagName);
+        chatId = String(result.value).trim();
+        index = result.nextIndex;
+        continue;
+      }
       if (flagName === "provider") {
         const result = readFlagValue(argv, index, inlineValue, flagName);
         runtimeOverrides.provider = result.value;
@@ -3644,14 +3652,27 @@ function parseArguments(argv) {
     }
     messageParts.push(arg);
   }
+  const message = messageParts.join(" ").trim();
+  if (chatId !== void 0 && !help) {
+    if (newChat) {
+      throw new Error("Cannot combine --chat-id with --new-chat.");
+    }
+    if (!chatId) {
+      throw new Error("Missing value for flag: --chat-id");
+    }
+    if (!message) {
+      throw new Error("--chat-id requires a follow-up message.");
+    }
+  }
   return {
     help,
     newChat,
+    ...chatId !== void 0 ? { chatId } : {},
     ...workspaceRoot !== void 0 ? { workspaceRoot } : {},
     runtimeOverrides: normalizeAgentConfig(runtimeOverrides),
     streamOff,
     verbose,
-    message: messageParts.join(" ").trim()
+    message
   };
 }
 function formatChatListItem(chat) {
@@ -3763,6 +3784,7 @@ async function main(argv = process.argv.slice(2), io = { stdout: process.stdout,
   const {
     help,
     newChat,
+    chatId,
     workspaceRoot,
     runtimeOverrides,
     streamOff,
@@ -3788,7 +3810,7 @@ async function main(argv = process.argv.slice(2), io = { stdout: process.stdout,
     loadSkillInventoryByScope(),
     loadAgentWorldStartupForCli()
   ]);
-  const chat = await loadRequestedChat({ newChat });
+  const chat = chatId !== void 0 ? await loadChatById(chatId) : await loadRequestedChat({ newChat });
   const skillInventory = flattenSkillInventoryByPrecedence(scopedSkillInventory);
   if (agentWorldStartup.warning) {
     (io.stderr ?? process.stderr).write(`${agentWorldStartup.warning.trim()}

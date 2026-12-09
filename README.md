@@ -52,6 +52,17 @@ Start a new chat:
 npm run agent-cli -- --new-chat "Map my next move"
 ```
 
+Use `/chats` in interactive mode to find a saved chat ID. Send one follow-up to
+that chat with:
+
+```sh
+agent-cli --chat-id "$CHAT_ID" "Follow-up message"
+```
+
+From this checkout, use `npm run agent-cli -- --chat-id "$CHAT_ID" "Follow-up message"`.
+Use `--workspace <path>` if the chat belongs to a different workspace. The chat
+becomes current when the turn is saved.
+
 Use interactive mode by omitting the message:
 
 ```sh
