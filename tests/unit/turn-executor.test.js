@@ -138,6 +138,23 @@ afterEach(() => {
   }
 });
 
+describe('turn executor human input availability', () => {
+  it('keeps ask_user_input when an interactive prompt can answer it', async () => {
+    const options = await runTurn({ inputPrompt: { question: vi.fn() }, io: createIo() });
+
+    expect(options).not.toHaveProperty('builtIns');
+    expect(options.defaultTextResponseMode).toBe('final_text');
+  });
+
+  it('withholds only ask_user_input when no prompt can answer it', async () => {
+    const options = await runTurn({ io: createIo() });
+
+    expect(options.builtIns.ask_user_input).toBe(false);
+    expect(Object.entries(options.builtIns).filter(([name]) => name !== 'ask_user_input')
+      .every(([, enabled]) => enabled === true)).toBe(true);
+  });
+});
+
 describe('turn executor history depth', () => {
   const priorMessages = [
     { role: 'user', content: 'first' },

@@ -10,6 +10,7 @@
  * - Uses the `llm-runtime` completion loop while preserving Agent CLI-owned prompt layering.
  * - Keeps the system prompt outside persisted chats while preserving conversation and tool messages.
  * - Uses matching plan evidence before presenting a plain-text completion for planned work.
+ * - Ends a turn on the model's plain reply (`defaultTextResponseMode: 'final_text'`), like Claude Code and Codex, and withholds `ask_user_input` when no human can answer.
  *
  * Recent changes:
  * - 2026-07-28: Migrated approval and human-input cancellation to `llm-runtime` 0.7.0.

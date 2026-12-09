@@ -35,7 +35,7 @@ If the CLI has no positional message, setup still happens and then the process e
 
 ## Streaming Behavior
 
-- Text chunks stream to stdout by default. A plain final reply is printed once it is accepted, not token by token.
+- By default the reply streams to stdout: a `final_answer` answer arrives as it is accepted, and a plain final reply is printed once it is accepted, not token by token. Electron chat shows plain replies the same way.
 - `--stream-off` prints only the final assistant response.
 - Verbose diagnostics and tool traces go to stderr.
 - Empty skill scopes are omitted from verbose startup diagnostics, so the CLI no longer prints `project: none`.
