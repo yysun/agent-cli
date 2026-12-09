@@ -30,43 +30,44 @@ blocked tool.
 
 ## Acceptance criteria
 
-- [ ] A model response with text and no tool calls ends the turn. With `--stream-off`, stdout is that
+- [x] A model response with text and no tool calls ends the turn. With `--stream-off`, stdout is that
       text exactly (only surrounding whitespace trimmed), including `@name` lines and tags such as
       `<world>pass</world>`; with streaming on, the terminal shows the same reply (printed when
       accepted). A turn without tool calls takes one model call. The saved chat holds the reply once.
-- [ ] agent-cli turns offer no control tools (`final_answer`, `blocked`). The built-in prompt and the
+- [x] agent-cli turns offer no control tools (`final_answer`, `blocked`). The built-in prompt and the
       runtime's injected loop contract tell the model to keep going until the task is done and that
       a reply without a tool call ends the turn. A control call a model emits anyway still ends the
       turn (`final_answer` with its answer; `blocked` as a failure).
-- [ ] The plan is a checklist the model maintains: `update_plan` takes the whole list of steps with
+- [x] The plan is a checklist the model maintains: `update_plan` takes the whole list of steps with
       statuses `pending`, `in_progress` or `completed` (at most one `in_progress`) and an optional
       explanation, like Codex. It never changes when the turn ends or what is printed, adds no model
       calls, and is not matched against tool results. The CLI (stderr) and Electron show it as
       today; when a turn ends with open steps, the checklist shows them Unfinished. Plans stay
       turn-scoped and out of saved messages. (User decision 2026-12-09: keep the checklist, drop the
       gates.)
-- [ ] Failures stay distinct from replies: provider errors, empty or truncated replies after the
+- [x] Failures stay distinct from replies: provider errors, empty or truncated replies after the
       runtime's retries, and a `blocked` call exit non-zero with the message on stderr and nothing on
       stdout; truncated text is never printed as the reply.
-- [ ] A one-shot run with no interactive input does not offer `ask_user_input` and still offers every
+- [x] A one-shot run with no interactive input does not offer `ask_user_input` and still offers every
       other built-in tool; a clarifying question arrives as the reply text. Interactive CLI
       sessions, a TTY one-shot run and Electron keep `ask_user_input`.
-- [ ] `llm-runtime`: `complete()` / `streamComplete()` with `defaultTextResponseMode: 'final_text'`
+- [x] `llm-runtime`: `complete()` / `streamComplete()` with `defaultTextResponseMode: 'final_text'`
       accept a non-truncated plain reply as the final response (`status: 'completed'`, `output` =
       the text, saved once), offer no control tools, and inject a loop contract that matches the
       tools offered on every model call. Callers that omit the option or pass `'permissive'` /
       `'require_tool_result'` keep today's tools, contract and behaviour (rlpCRM passes
       `'permissive'`). An explicit mutation `completionGate` still applies. Unit tests cover these.
-- [ ] Docs describe the turn ending and the checklist: agent-cli `README.md`,
+- [x] Docs describe the turn ending and the checklist: agent-cli `README.md`,
       `.wiki/flows/chat-turn-lifecycle.md`; llm-runtime `README.md`, `CHANGELOG.md` and the wiki
       pages on completion and the loop contract.
-- [ ] Live, with ollama/gemma4:e4b and azure/gpt-6-luna:
+- [x] Live, with ollama/gemma4:e4b and azure/gpt-6-luna:
   - in the llm-router receiver and sender turns, every turn exits 0, stdout equals the saved reply,
     and no turn ends through a control tool (ending kind recorded; marker presence recorded as model
     compliance);
   - a multi-step workspace task (change a file and run a check) completes with one final reply,
-    with a checklist shown when the model plans; (user decision 2026-12-09: gemma4:e4b, which never
-    ran the check correctly on any build, is accepted as a model limit; gpt-6-luna must pass)
+    with a checklist shown when the model plans; (user decision 2026-12-09: gemma4:e4b, which mostly
+    passes a quoted no-op instead of running the check (1 real of 5 on the shipped prompt), is
+    accepted as a model limit; gpt-6-luna must pass)
   - an llm-router `direct-handoff` world with agent-cli as sender and receiver runs a message and a
     follow-up to `== done ==`.
 

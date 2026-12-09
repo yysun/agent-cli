@@ -160,17 +160,20 @@ Live gemma4:e4b runs showed two prompt regressions; both fixes were measured in 
 
 ### 6. Live
 
-- [x] Run `.docs/tests/test-plain-final-reply.md` (2026-12-09; built CLI at c3ad756/5ae6955 with
-      llm-runtime 756a6d7; non-TTY runs are unaffected by 5ae6955, which only adds a line when
-      `ask_user_input` is offered).
+- [x] Run `.docs/tests/test-plain-final-reply.md` (2026-12-09, llm-runtime 756a6d7). Builds:
+      scenarios 1, 2 and 4 on c3ad756/5ae6955 (first `shell_cmd` line; 5ae6955 only adds a line
+      when `ask_user_input` is offered, so non-TTY runs are unaffected); Scenario 2 rerun r1..3 on
+      the build without any line; final Scenario 3 rows on scratch `varF`, whose prompt is identical
+      to 5de1ed6 (shipped). Scenarios 1, 2 and 4 make no `shell_cmd` calls, and the shipped prompt
+      differs from both measured prompts only in that sentence.
 
-Results (scratch harness `live.sh`, `multistep.sh`, `world.sh`; Azure about 10 billed turns):
+Results (scratch harness `live.sh`, `multistep.sh`, `world.sh`; Azure about 11 billed turns):
 
 | Scenario | gemma4:e4b | gpt-6-luna |
 |---|---|---|
 | 1 direct turns (receiver + sender) | 10/10: exit 0, stdout = saved reply, 1 assistant text, `finish_reason=stop`, 0 control calls; marker 10/10 | 4/4, same; marker 4/4 |
-| 2 question without terminal | 3/3 exit 0, question in stdout, 0 `ask_user_input` calls (before the prompt fix: 3/4 stray calls, each answered with a tool error, exit 0) | 1/1 |
-| 3 multi-step task | file updated in every run, but the requested check never really ran: 0/27 across all builds (VR finding). Gemma either sent the whole command line as `command` (ENOENT, reported as a failure) or passed the `-e` code wrapped in literal quotes, which node evaluates as a string and exits 0 regardless of the version, and then claimed confirmation. Exit-0 no-op / honest failure per build: pre-story 8/0 of 8; story before the `shell_cmd` line 3/5 of 8; with the line 3/0 of 3 (scratch 5/0 of 5); with an extra "no shell quotes" clause 4 no-op, 1 real of 5. Without any line (revert build): 2 no-op, 1 ENOENT of 3. No model planned; checklist never on stdout | real check 1/1 with the first line, ENOENT 1/1 without a line, real check 2/2 with the shipped wording (5de1ed6, prompt identical to the measured build) |
+| 2 question without terminal | 3/3 exit 0, question in stdout, 0 `ask_user_input` calls; rerun without the `shell_cmd` line 3/3 (r2 invented a `user_input` tool, got an unknown-tool error, then asked in its reply). Before the prompt fix: 3/4 stray calls, each answered with a tool error, exit 0 | 1/1 |
+| 3 multi-step task | file updated in every run; on the builds before the shipped wording the requested check never really ran (0/27, VR finding). Gemma either sent the whole command line as `command` (ENOENT, reported as a failure) or passed the `-e` code wrapped in literal quotes, which node evaluates as a string and exits 0 regardless of the version, and then claimed confirmation. Exit-0 no-op / honest failure per build: pre-story 8/0 of 8; story before the `shell_cmd` line 3/5 of 8; with the line 3/0 of 3 (scratch 5/0 of 5); with the shipped "no shell quotes" wording 4 no-op, 1 real of 5. Without any line (revert build): 2 no-op, 1 ENOENT of 3. No model planned; checklist never on stdout | real check 1/1 with the first line, ENOENT 1/1 without a line, real check 2/2 with the shipped wording (5de1ed6, prompt identical to the measured build) |
 | 4 llm-router `direct-handoff` | 2 worlds × (message + follow-up) reach `== done ==`, exit 0 | mixed world (Azure sender, gemma receiver) 2/2 |
 
 Earlier baseline for comparison (9f47813): `<world>pass</world>` reached stdout 0/5; with plain
