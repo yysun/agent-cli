@@ -441,90 +441,63 @@ describe('agent-runtime', () => {
     expect(result.messages.filter((message) => message.role === 'assistant')).toHaveLength(1);
   });
 
-  it('preserves rejected plain-text final responses as a compatibility fallback', async () => {
+  it.each([[true], [false]])('guards mixed ask_user_input batches only when the tool is offered (%s)', async (humanInputAvailable) => {
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    complete.mockResolvedValue({ status: 'completed', output: 'Done.', messages: [] });
+
+    const { runChatTurn } = await import('../../core/agent-runtime.js');
+    await runChatTurn({
+      chat: { id: 'chat-1', messages: [] },
+      userMessage: 'hello',
+      stream: false,
+      humanInputAvailable,
+      builtInSystemPrompt: 'System prompt',
+      skillInventory: [],
+      agentConfig: { provider: 'openai', model: 'gpt-5' },
+    });
+
+    const { onCompletedModelBoundary } = complete.mock.calls[0][0];
+    if (!humanInputAvailable) {
+      expect(onCompletedModelBoundary).toBeUndefined();
+      return;
+    }
+    const call = (name) => ({ id: name, type: 'function', function: { name, arguments: '{}' } });
+    expect(() => onCompletedModelBoundary({ response: { toolCalls: [call('ask_user_input'), call('read_file')] } }))
+      .toThrow('Ask for clarification in a separate tool call.');
+    expect(() => onCompletedModelBoundary({ response: { toolCalls: [call('ask_user_input')] } })).not.toThrow();
+    expect(() => onCompletedModelBoundary({ response: { toolCalls: [call('read_file'), call('list_files')] } })).not.toThrow();
+  });
+
+  it('fails the turn instead of printing rejected text as the reply', async () => {
     process.env.OPENAI_API_KEY = 'test-openai-key';
 
     streamComplete.mockImplementation(() => eventStream([
       { type: 'model_start', iteration: 1 },
-      { type: 'assistant_message', message: { role: 'assistant', content: 'Plain answer' }, iteration: 1 },
+      { type: 'assistant_message', message: { role: 'assistant', content: 'The first half of' }, iteration: 1 },
       {
         type: 'failed',
         iteration: 1,
         result: {
           status: 'failed',
           messages: [],
-          error: 'Assistant response did not complete the task with required evidence: Plain answer',
+          error: 'Assistant response did not complete the task with required evidence: The first half of',
         },
       },
     ]));
 
     const { runChatTurn } = await import('../../core/agent-runtime.js');
-
     const onStreamChunk = vi.fn();
 
-    const result = await runChatTurn({
+    await expect(runChatTurn({
       chat: { id: 'chat-1', messages: [] },
       userMessage: 'hello',
       stream: true,
       builtInSystemPrompt: 'System prompt',
       skillInventory: [],
-      agentConfig: {
-        provider: 'openai',
-        model: 'gpt-5',
-      },
+      agentConfig: { provider: 'openai', model: 'gpt-5' },
       onStreamChunk,
-    });
-
-    expect(onStreamChunk).toHaveBeenCalledWith({ content: 'Plain answer' });
-    expect(onStreamChunk).toHaveBeenCalledTimes(1);
-    expect(result.assistantText).toBe('Plain answer');
-    expect(result.messages.at(-1)).toEqual(expect.objectContaining({
-      role: 'assistant',
-      content: 'Plain answer',
-    }));
-    expect(result.messages.filter((message) => message.role === 'assistant')).toHaveLength(1);
-  });
-
-  it('does not persist rejected retry text after a later completed answer', async () => {
-    process.env.OPENAI_API_KEY = 'test-openai-key';
-
-    streamComplete.mockImplementation(() => eventStream([
-      { type: 'assistant_message', message: { role: 'assistant', content: 'Draft answer' }, iteration: 1 },
-      {
-        type: 'failed',
-        iteration: 1,
-        result: {
-          status: 'failed',
-          messages: [],
-          error: 'Assistant response did not complete the task with required evidence: Draft answer',
-        },
-      },
-      { type: 'completed', iteration: 2, result: { status: 'completed', output: 'Final answer', messages: [] } },
-    ]));
-
-    const { runChatTurn } = await import('../../core/agent-runtime.js');
-
-    const result = await runChatTurn({
-      chat: { id: 'chat-1', messages: [] },
-      userMessage: 'hello',
-      stream: true,
-      builtInSystemPrompt: 'System prompt',
-      skillInventory: [],
-      agentConfig: {
-        provider: 'openai',
-        model: 'gpt-5',
-      },
-    });
-
-    expect(result.assistantText).toBe('Final answer');
-    expect(result.messages.at(-1)).toEqual(expect.objectContaining({
-      role: 'assistant',
-      content: 'Final answer',
-    }));
-    expect(result.messages).not.toContainEqual(expect.objectContaining({
-      role: 'assistant',
-      content: 'Draft answer',
-    }));
+    })).rejects.toThrow('did not complete the task with required evidence');
+    expect(onStreamChunk).not.toHaveBeenCalled();
   });
 
   it('forwards provider response metadata from runtime completion events', async () => {

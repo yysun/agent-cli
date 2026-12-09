@@ -1,6 +1,6 @@
 # Live plans and explanations
 
-> Superseded in part by [req-plain-final-reply](req-plain-final-reply.md): any plain reply without tool calls now ends a turn, not only after verified workspace changes.
+> Superseded in part by [req-plain-final-reply](req-plain-final-reply.md): any plain reply without tool calls now ends a turn, the checklist is model-maintained and display only (no evidence matching, no continuation retry, no unfinished notice), and no control tools are offered.
 
 During a multi-step workspace task, users see a busy indicator or tool diagnostics and have to infer what the agent is doing and what remains. Give them one short checklist that follows the work, a plain-language explanation when the approach changes or a step cannot finish, and a practical next step in the answer when they can use one.
 

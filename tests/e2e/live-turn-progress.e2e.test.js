@@ -1,41 +1,44 @@
-/** Scripted loopback checks of the built CLI and Electron progress across runtime modes. */
-import { execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises';
+/**
+ * Scripted loopback checks of the built CLI and Electron turn checklist.
+ *
+ * The checklist is model-maintained (`update_plan` with the whole list of steps and statuses): it is
+ * shown on stderr and in Electron, never decides when the turn ends, and stays out of saved history.
+ * A reply without a tool call ends the turn and is printed as written.
+ */
+import { execFile } from 'node:child_process';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
 import { expect, it } from 'vitest';
-import { createTestRoot, removeTestRoot, writeSkill } from '../helpers/test-root.js';
+import { createTestRoot, removeTestRoot } from '../helpers/test-root.js';
 import { startScriptedProvider, toolCall } from '../helpers/scripted-provider.js';
 
 const project = fileURLToPath(new URL('../../', import.meta.url));
 const execute = promisify(execFile);
 const originalPackage = '{"version":"1.0.0"}';
 const changedPackage = '{"version":"2.0.0"}';
-const change = { label: 'Update the fixture version', tool: 'write_file', target: './package.json' };
-const inspect = { label: 'Inspect the current version', tool: 'read_file', target: 'package.json' };
-const plan = (...steps) => toolCall('set-plan', 'update_plan', { action: 'set', steps });
-const advance = (id) => toolCall(id, 'update_plan', { action: 'advance' });
-const writePackage = () => toolCall('write-package', 'write_file', { filePath: 'package.json', content: changedPackage });
-const readPackage = () => toolCall('read-package', 'read_file', { filePath: 'package.json' });
-const answer = (content) => toolCall('answer', 'final_answer', { answer: content });
+const CHANGE = 'Update the fixture version';
+const VERIFY = 'Verify the fixture version';
+const INSPECT = 'Inspect the current version';
+let planCalls = 0;
+const plan = (steps, explanation) => toolCall(`plan-${++planCalls}`, 'update_plan', {
+  ...(explanation ? { explanation } : {}),
+  plan: Object.entries(steps).map(([step, status]) => ({ step, status })),
+});
+const writePackage = (id = 'write-package') => toolCall(id, 'write_file', { filePath: 'package.json', content: changedPackage });
+const readPackage = (id = 'read-package') => toolCall(id, 'read_file', { filePath: 'package.json' });
 const checkParameters = (expectedVersion) => [
   '-e',
   'const version = JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version; process.exit(version === process.argv[1] ? 0 : 1);',
   expectedVersion,
 ];
-const verify = (expectedVersion = '2.0.0') => ({
-  label: 'Verify the fixture version',
-  tool: 'shell_cmd',
-  target: process.execPath,
-  parameters: checkParameters(expectedVersion),
-});
 const runCheck = (expectedVersion) => toolCall('verify-package', 'shell_cmd', {
   command: process.execPath,
   parameters: checkParameters(expectedVersion),
 });
+const toolNames = (request) => request.tools.map((tool) => tool.function.name);
 
 function runtimeEnv(baseUrl) {
   return {
@@ -63,23 +66,7 @@ async function withFixture(rounds, test) {
     ];
     const options = { cwd: root, env: runtimeEnv(provider.baseUrl) };
     const run = (message, ...flags) => execute(process.execPath, args(message, flags), { ...options, timeout: 12000 });
-    const runCombined = async (message) => {
-      const file = path.join(root, 'terminal-output.txt');
-      const output = await open(file, 'w');
-      try {
-        const child = spawn(process.execPath, args(message, ['--new-chat']), {
-          ...options,
-          stdio: ['ignore', output.fd, output.fd],
-          signal: AbortSignal.timeout(12000),
-        });
-        const [code] = await once(child, 'close');
-        expect(code).toBe(0);
-        return await readFile(file, 'utf8');
-      } finally {
-        await output.close();
-      }
-    };
-    await test({ root, run, runCombined, packageFile, provider });
+    await test({ root, run, packageFile, provider });
   } finally {
     await provider.close();
     await removeTestRoot(root);
@@ -90,12 +77,16 @@ function currentChatId(output) {
   return /^chat_id=(\S+)$/mu.exec(output.stderr)?.[1];
 }
 
-it('keeps exact direct answers to a single round and gives the model conditional next-step guidance', async () => {
+it('ends a direct answer in one round with no control tools offered', async () => {
   await withFixture([(request) => {
-    const instructions = request.messages.filter((message) => message.role === 'system');
-    expect(instructions.some((message) => message.content.includes('Next step:'))).toBe(true);
-    expect(request.tools.some((tool) => tool.function.name === 'update_plan')).toBe(true);
-    return [answer('exact answer')];
+    const instructions = request.messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n');
+    expect(instructions).toContain('Next step:');
+    expect(instructions).toContain('A reply without a tool call ends your turn');
+    expect(instructions).toContain('reply without calling a tool: that reply ends the turn');
+    expect(toolNames(request)).toContain('update_plan');
+    expect(toolNames(request)).not.toContain('final_answer');
+    expect(toolNames(request)).not.toContain('blocked');
+    return 'exact answer';
   }], async ({ run, provider }) => {
     const result = await run('Return exactly: exact answer', '--new-chat');
     expect(result.stdout).toBe('exact answer\n');
@@ -104,42 +95,36 @@ it('keeps exact direct answers to a single round and gives the model conditional
   });
 });
 
-it('shows failed verification and replays real tool history without plan metadata', async () => {
-  const final = 'Updated the fixture. Verification failed.\n\nNext step: Inspect the verification script.';
+it('shows the checklist, adds no model rounds, and replays history without plan messages', async () => {
+  const final = 'Updated package.json to 2.0.0 and the check passed.';
   await withFixture([
-    [plan(change, verify('3.0.0')), writePackage()],
-    [advance('finish-write'), runCheck('3.0.0')],
-    [advance('invalid-finish-check')],
-    (request) => {
-      expect(request.messages.find((message) => message.tool_call_id === 'invalid-finish-check')?.content)
-        .toContain('"accepted":false');
-      return [answer(final)];
-    },
+    [plan({ [CHANGE]: 'in_progress', [VERIFY]: 'pending' }), writePackage()],
+    [plan({ [CHANGE]: 'completed', [VERIFY]: 'in_progress' }), runCheck('2.0.0')],
+    [plan({ [CHANGE]: 'completed', [VERIFY]: 'completed' })],
+    final,
     (request) => {
       const history = JSON.stringify(request.messages.filter((message) => message.role !== 'system'));
       expect(history).not.toContain('update_plan');
-      expect(history).not.toContain('set-plan');
       expect(history).toContain('write-package');
       expect(history).toContain('verify-package');
-      expect(request.messages.some((message) => message.role === 'tool' && message.tool_call_id === 'write-package'))
-        .toBe(true);
-      return [answer('Follow-up received.')];
+      return 'Follow-up received.';
     },
   ], async ({ root, run, packageFile, provider }) => {
     const result = await run('Update the package and verify it.', '--new-chat', '--stream-trace');
     expect(result.stdout).toBe(final + '\n');
-    expect(result.stderr).toMatch(/Update the fixture version \[Completed\]/u);
-    expect(result.stderr).toMatch(/Verify the fixture version \[Unfinished\]/u);
-    expect(result.stderr).toContain('A command failed');
-    expect(result.stderr).not.toContain('Verify the fixture version [Completed]');
+    expect(result.stderr).toContain(`${VERIFY} [Working]`);
+    expect(result.stderr).toContain(`${VERIFY} [Completed]`);
+    expect(result.stderr).toContain('Plan complete');
     expect(await readFile(packageFile, 'utf8')).toBe(changedPackage);
+    // One request per scripted model response: the host adds no continuation rounds.
+    expect(provider.requests).toHaveLength(4);
 
     const chatId = currentChatId(result);
     expect(chatId).toBeDefined();
     const chatRoot = path.join(root, '.agent-world', 'chats', chatId);
     for (const file of ['messages.jsonl', 'events.jsonl']) {
       const contents = await readFile(path.join(chatRoot, file), 'utf8');
-      expect(contents).not.toMatch(/update_plan|set-plan|Verify the fixture version/u);
+      expect(contents).not.toMatch(/update_plan|Verify the fixture version/u);
     }
 
     const followUp = await run('What happened?', '--chat-id', chatId);
@@ -148,284 +133,98 @@ it('shows failed verification and replays real tool history without plan metadat
   });
 });
 
-it('finishes a passing verification at a cost of one extra model round', async () => {
-  await withFixture([
-    [writePackage()], [runCheck('2.0.0')], [answer('Verified.')],
-    [plan(change, verify()), writePackage()],
-    [advance('finish-write'), runCheck('2.0.0')],
-    [advance('finish-check')],
-    [answer('Verified.')],
-  ], async ({ run, provider, packageFile }) => {
-    await run('Update and verify without progress.', '--new-chat');
-    const baseline = provider.requests.length;
-    expect(baseline).toBe(3);
-    await writeFile(packageFile, originalPackage);
-    const result = await run('Update and verify with progress.', '--new-chat', '--stream-off');
-    expect(result.stdout).toBe('Verified.\n');
-    expect(result.stderr).toMatch(/Verify the fixture version \[Completed\]/u);
-    expect(result.stderr).toContain('Plan complete');
-    expect(provider.requests.length - baseline).toBe(4);
-  });
-});
-
-it.each(['streaming', 'stream-off'])('finishes with one plain-text reply after fixing a failed check (%s)', async (mode) => {
+it.each(['streaming', 'stream-off'])('prints a plain reply with open steps and shows them Unfinished (%s)', async (mode) => {
   const flags = mode === 'stream-off' ? ['--stream-off'] : [];
-  const final = 'Updated the fixture to 2.0.0 and verified the result.';
-  const narration = 'Let’s verify the fixture now.';
-  const correction = { ...change, label: 'Correct the fixture version' };
-  const recheck = { ...verify(), label: 'Recheck the fixture version' };
-  const reason = 'The check found the wrong version. Correct it and run the same check again.';
-  const check = (id) => toolCall(id, 'shell_cmd', {
-    command: process.execPath,
-    parameters: checkParameters('2.0.0'),
-    output_format: 'json',
-  });
+  const reply = 'Updated package.json; the check has not run yet.';
   await withFixture([
-    [plan(change, verify()), toolCall('first-write', 'write_file', { filePath: 'package.json', content: '{"version":"1.5.0"}' })],
-    narration,
-    (request) => {
-      expect(request.messages.at(-1)).toMatchObject({ role: 'system', content: expect.stringContaining('execution plan still has required steps') });
-      expect(request.messages.some((message) => message.tool_call_id === 'first-write')).toBe(true);
-      return [advance('finish-first-write'), check('verify-package')];
-    },
-    (request) => {
-      const result = request.messages.find((message) => message.tool_call_id === 'verify-package');
-      expect(JSON.parse(result.content)).toMatchObject({ ok: false, exit_code: 1 });
-      return [toolCall('revise', 'update_plan', { action: 'revise', steps: [correction, recheck], reason }), writePackage()];
-    },
-    [advance('finish-correction'), check('verify-retry')],
-    (request) => {
-      const result = request.messages.find((message) => message.tool_call_id === 'verify-retry');
-      expect(JSON.parse(result.content)).toMatchObject({ ok: true, exit_code: 0 });
-      return final;
-    },
-  ], async ({ run, root, packageFile, provider }) => {
-    const result = await run('Update the fixture version to 2.0.0 and verify it.', '--new-chat', ...flags);
-    expect(await readFile(packageFile, 'utf8')).toBe(changedPackage);
-    expect(result.stderr).toContain('A command failed');
-    expect(result.stderr).toContain('Recheck the fixture version [Completed]');
-    expect(result.stderr).toContain('Plan complete');
-    expect(result.stdout).toBe(final + '\n');
-    expect(provider.requests).toHaveLength(6);
+    [plan({ [CHANGE]: 'in_progress', [VERIFY]: 'pending' }), writePackage()],
+    reply,
+  ], async ({ root, run, provider }) => {
+    const result = await run('Update and verify the package.', '--new-chat', ...flags);
+    expect(result.stdout).toBe(reply + '\n');
+    expect(result.stderr).toContain(`${VERIFY} [Unfinished]`);
+    expect(result.stderr).toContain('Plan unfinished');
+    expect(result.stdout).not.toContain('unfinished work');
+    expect(provider.requests).toHaveLength(2);
 
     const messagesFile = path.join(root, '.agent-world', 'chats', currentChatId(result), 'messages.jsonl');
     const history = (await readFile(messagesFile, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
     const replies = history.filter((message) => message.role === 'assistant' && message.content);
-    expect(replies.map((message) => message.content)).toEqual([final]);
+    expect(replies.map((message) => message.content)).toEqual([reply]);
   });
 });
 
-it('reports unfinished work when the model repeats narration for the same step', async () => {
-  const narration = 'I will run the check next.';
+it('rejects an invalid checklist without ending the turn', async () => {
   await withFixture([
-    [plan(change, verify()), writePackage()],
-    [advance('finish-write')],
-    narration,
-    narration,
-  ], async ({ run, provider }) => {
-    const result = await run('Update and verify the package.', '--new-chat', '--stream-off');
-    expect(result.stderr).toContain('Verify the fixture version [Unfinished]');
-    expect(result.stdout).toContain('The plan still has unfinished work.');
-    expect(result.stdout).not.toContain(narration);
-    expect(provider.requests).toHaveLength(4);
-  });
-});
-
-it.each(['streaming', 'stream-off'])('does not advance after a malformed batch (%s)', async (mode) => {
-  const flags = mode === 'stream-off' ? ['--stream-off'] : [];
-  await withFixture([
-    [plan(change, verify()), writePackage()],
-    [toolCall('malformed', 'write_file', '[]')],
-    [advance('unsafe-advance')],
+    [toolCall('bad-plan', 'update_plan', { plan: [{ step: 'A', status: 'in_progress' }, { step: 'B', status: 'in_progress' }] })],
     (request) => {
-      expect(request.messages.find((message) => message.tool_call_id === 'unsafe-advance')?.content)
-        .toContain('"accepted":false');
-      return [answer('The follow-up write could not run.')];
+      expect(request.messages.find((message) => message.tool_call_id === 'bad-plan')?.content).toContain('"accepted":false');
+      return 'Done.';
     },
   ], async ({ run }) => {
-    const result = await run('Update and verify the package.', '--new-chat', ...flags);
-    expect(result.stderr).toContain('A tool batch was rejected');
-    expect(result.stderr).not.toContain('Update the fixture version [Completed]');
+    const result = await run('Do the task.', '--new-chat');
+    expect(result.stdout).toBe('Done.\n');
+    expect(result.stderr).not.toContain('Plan');
   });
 });
 
-it('lets a read-only plan progress and rejects a write under the existing read permission', async () => {
+it('keeps checklist progress when a write is blocked by read permission', async () => {
   await withFixture([
-    [plan(inspect, change), readPackage()],
-    [advance('finish-inspection'), writePackage()],
-    [answer('The write was blocked.')],
+    [plan({ [INSPECT]: 'in_progress', [CHANGE]: 'pending' }), readPackage()],
+    [plan({ [INSPECT]: 'completed', [CHANGE]: 'in_progress' }), writePackage()],
+    'The write was blocked.',
   ], async ({ run, packageFile }) => {
     const result = await run('Inspect and update the package.', '--new-chat', '--tool-permission', 'read');
-    expect(result.stderr).toContain('Inspect the current version [Completed]');
-    expect(result.stderr).toContain('Update the fixture version [Unfinished]');
+    expect(result.stdout).toBe('The write was blocked.\n');
+    expect(result.stderr).toContain(`${INSPECT} [Completed]`);
+    expect(result.stderr).toContain(`${CHANGE} [Unfinished]`);
     expect(await readFile(packageFile, 'utf8')).toBe(originalPackage);
   });
 });
 
-it('requires evidence that matches the active step', async () => {
+it('reprints a replaced checklist with its new steps and explanation', async () => {
+  const explanation = 'The check failed, so inspect the updated file directly.';
   await withFixture([
-    [plan(change, verify()), readPackage()],
-    [advance('unsupported-advance')],
-    (request) => {
-      expect(request.messages.find((message) => message.tool_call_id === 'unsupported-advance')?.content)
-        .toContain('"accepted":false');
-      return [answer('I inspected the file and made no change.')];
-    },
-  ], async ({ run, packageFile }) => {
-    const result = await run('Inspect and update the package.', '--new-chat');
-    expect(result.stderr).toContain('Update the fixture version [Unfinished]');
-    expect(result.stderr).not.toContain('Plan complete');
-    expect(await readFile(packageFile, 'utf8')).toBe(originalPackage);
-  });
-});
-
-it('requires the declared file target even when a different write succeeds', async () => {
-  await withFixture([
-    [plan(change, verify()), toolCall('wrong-file', 'write_file', { filePath: 'unrelated.txt', content: 'written' })],
-    [advance('wrong-target-advance')],
-    [answer('The requested package was not changed.')],
-  ], async ({ run, packageFile, root }) => {
-    const result = await run('Update and verify the package.', '--new-chat');
-    expect(result.stderr).toContain('Update the fixture version [Unfinished]');
-    expect(await readFile(packageFile, 'utf8')).toBe(originalPackage);
-    expect(await readFile(path.join(root, 'unrelated.txt'), 'utf8')).toBe('written');
-  });
-});
-
-it('rejects a successful but different verification command and settles before the final reply', async () => {
-  const final = 'Version updated.\n\nNext step: Run the version check.';
-  await withFixture([
-    [plan(change, verify()), writePackage()],
-    [advance('finish-write'), toolCall('version-command', 'shell_cmd', { command: process.execPath, parameters: ['--version'] })],
-    [advance('wrong-command-advance')],
-    (request) => {
-      expect(request.messages.find((message) => message.tool_call_id === 'version-command')?.content).toContain('exit_code: 0');
-      expect(request.messages.find((message) => message.tool_call_id === 'wrong-command-advance')?.content)
-        .toContain('"accepted":false');
-      return [answer(final)];
-    },
-  ], async ({ runCombined }) => {
-    const terminal = await runCombined('Update and verify the package.');
-    expect(terminal).toContain('Verify the fixture version [Unfinished]');
-    expect(terminal).not.toContain('Verify the fixture version [Completed]');
-    expect(terminal.endsWith(final + '\n')).toBe(true);
-  });
-});
-
-it.skipIf(process.platform === 'win32')('distinguishes shell working directories with significant spaces', async () => {
-  const command = process.execPath;
-  const parameters = ['-e', 'process.exit(require("node:fs").existsSync("marker") ? 0 : 1)'];
-  const expected = { label: 'Verify the intended directory', tool: 'shell_cmd', target: command, parameters, directory: 'verify' };
-  await withFixture([
-    [plan(change, expected), writePackage()],
-    [advance('finish-write'), toolCall('wrong-directory', 'shell_cmd', { command, parameters, directory: 'verify ' })],
-    [advance('wrong-directory-advance')],
-    (request) => {
-      expect(request.messages.find((message) => message.tool_call_id === 'wrong-directory')?.content).toContain('exit_code: 0');
-      return [answer('The intended directory was not checked.')];
-    },
-  ], async ({ root, run }) => {
-    await mkdir(path.join(root, 'verify'));
-    await mkdir(path.join(root, 'verify '));
-    await writeFile(path.join(root, 'verify ', 'marker'), '');
-    const result = await run('Update the package and verify the intended directory.', '--new-chat');
-    expect(result.stderr).toContain('Verify the intended directory [Unfinished]');
-    expect(result.stderr).not.toContain('Plan complete');
-  });
-});
-
-it('matches the path the read tool used when a loaded skill resolves a relative name', async () => {
-  const workspaceGuide = { label: 'Read the workspace guide', tool: 'read_file', target: 'guide.md' };
-  await withFixture([
-    [toolCall('load-guide', 'load_skill', { skill_id: 'fixture-guide' })],
-    [plan(workspaceGuide, change), toolCall('read-guide', 'read_file', { filePath: 'guide.md' })],
-    [advance('wrong-guide-advance')],
-    (request) => {
-      expect(request.messages.find((message) => message.tool_call_id === 'read-guide')?.content).toContain('Skill guide');
-      return [answer('The workspace guide was not read.')];
-    },
-  ], async ({ root, run }) => {
-    await writeSkill(root, 'fixture-guide', {
-      name: 'fixture-guide',
-      description: 'Fixture instructions for a guide.',
-      body: 'Read `guide.md` for the instructions.',
-    });
-    await writeFile(path.join(root, 'guide.md'), 'Workspace guide');
-    await writeFile(path.join(root, '.agent-world', 'skills', 'fixture-guide', 'guide.md'), 'Skill guide');
-    const result = await run('Use the fixture skill, read the workspace guide, and update the package.', '--new-chat');
-    expect(result.stderr).toContain('Read the workspace guide [Unfinished]');
-    expect(result.stderr).not.toContain('Read the workspace guide [Completed]');
-  });
-});
-
-it('uses the runtime-normalized search pattern and shell parameters', async () => {
-  const search = { label: 'Find fixture JSON', tool: 'search_files', target: '.', pattern: '*.json' };
-  const version = { label: 'Check Node version', tool: 'shell_cmd', target: process.execPath, parameters: ['--version'] };
-  await withFixture([
-    [plan(search, version), toolCall('aliased-search', 'search_files', { query: '*.json', directory: '.' })],
-    [advance('finish-search'), toolCall('version', 'shell_cmd', { command: process.execPath, parameters: '--version' })],
-    [advance('finish-version')],
-    [answer('Found the fixture and checked Node.')],
+    [plan({ [CHANGE]: 'in_progress', [VERIFY]: 'pending' }), writePackage()],
+    [plan({ [CHANGE]: 'completed', [VERIFY]: 'in_progress' }), runCheck('3.0.0')],
+    [plan({ [CHANGE]: 'completed', [INSPECT]: 'in_progress' }, explanation), readPackage()],
+    [plan({ [CHANGE]: 'completed', [INSPECT]: 'completed' })],
+    'The file has version 2.0.0. The original check failed.',
   ], async ({ run }) => {
-    const result = await run('Find the fixture JSON and check Node.', '--new-chat');
-    expect(result.stderr).toContain('Find fixture JSON [Completed]');
-    expect(result.stderr).toContain('Check Node version [Completed]');
+    const result = await run('Update and verify the package.', '--new-chat');
+    expect(result.stderr).toContain(explanation);
+    // Same position and status as the replaced step: printed because the label changed.
+    expect(result.stderr).toContain(`2. ${INSPECT} [Working]`);
+    expect(result.stderr).toContain(`2. ${INSPECT} [Completed]`);
     expect(result.stderr).toContain('Plan complete');
+    expect(result.stdout).toContain('The original check failed.');
   });
 });
 
-it('distinguishes a scalar shell argument from no arguments', async () => {
-  const command = process.execPath;
-  const noArguments = { label: 'Run Node with no arguments', tool: 'shell_cmd', target: command };
+it('without a terminal, answers a stray ask_user_input call with a tool error and continues', async () => {
   await withFixture([
-    [plan(change, noArguments), writePackage()],
-    [advance('finish-write'), toolCall('version', 'shell_cmd', { command, parameters: '--version' })],
-    [advance('wrong-argument-advance')],
-    [answer('The specified command was not run.')],
-  ], async ({ run }) => {
-    const result = await run('Update the package and run the specified command.', '--new-chat');
-    expect(result.stderr).toContain('Run Node with no arguments [Unfinished]');
-    expect(result.stderr).not.toContain('Plan complete');
-  });
-});
-
-it('keeps completed work and explains a revision after a failed check', async () => {
-  const reason = 'The build script failed, so inspect the updated file directly.';
-  await withFixture([
-    [plan(change, verify('3.0.0')), writePackage()],
-    [advance('finish-write'), runCheck('3.0.0')],
-    [toolCall('revise', 'update_plan', { action: 'revise', steps: [inspect], reason }), readPackage()],
-    [advance('finish-revised-inspection')],
-    [answer('The file has the requested version. The original build failed.\n\nNext step: Repair the build script.')],
-  ], async ({ run }) => {
-    const result = await run('Update and verify the package.', '--new-chat');
-    expect(result.stderr).toContain(reason);
-    expect(result.stderr).toContain('Update the fixture version [Completed]');
-    expect(result.stderr).toContain('Verify the fixture version [Revised]');
-    expect(result.stderr).toContain('Inspect the current version [Completed]');
-    expect(result.stdout).toContain('The original build failed.');
-  });
-});
-
-it('does not route a mixed clarification batch to tool execution', async () => {
-  await withFixture([
-    [plan(inspect, change), readPackage()],
-    [toolCall('mixed-question', 'ask_user_input', {}), writePackage()],
-  ], async ({ run, packageFile, provider }) => {
-    await expect(run('Inspect and update the package.', '--new-chat')).rejects.toMatchObject({
-      stderr: expect.stringContaining('Ask for clarification in a separate tool call.'),
-    });
-    expect(await readFile(packageFile, 'utf8')).toBe(originalPackage);
+    (request) => {
+      expect(toolNames(request)).not.toContain('ask_user_input');
+      return [toolCall('stray-question', 'ask_user_input', {}), readPackage()];
+    },
+    (request) => {
+      expect(request.messages.some((message) => message.tool_call_id === 'stray-question')).toBe(true);
+      expect(request.messages.some((message) => message.tool_call_id === 'read-package')).toBe(true);
+      return 'Which version should I use?';
+    },
+  ], async ({ run, provider }) => {
+    const result = await run('Update the package.', '--new-chat');
+    expect(result.stdout).toBe('Which version should I use?\n');
     expect(provider.requests).toHaveLength(2);
   });
 });
 
 it('updates one Electron card, preserves verified progress on denial, then clears it on new chat', async () => {
   await withFixture([
-    [plan(inspect, change), readPackage()],
-    [advance('finish-read')],
+    [plan({ [INSPECT]: 'in_progress', [CHANGE]: 'pending' }), readPackage()],
+    [plan({ [INSPECT]: 'completed', [CHANGE]: 'in_progress' })],
     [writePackage()],
-    [plan(inspect, change), readPackage()],
+    [plan({ [INSPECT]: 'in_progress', [CHANGE]: 'pending' }), readPackage('read-again')],
     [toolCall('question', 'ask_user_input', {
       type: 'single-select',
       questions: [{
@@ -440,10 +239,10 @@ it('updates one Electron card, preserves verified progress on denial, then clear
     })],
     (request) => {
       expect(request.messages.find((message) => message.tool_call_id === 'question')?.content).toContain('"new"');
-      return [advance('finish-new-read'), writePackage()];
+      return [plan({ [INSPECT]: 'completed', [CHANGE]: 'in_progress' }), writePackage('write-again')];
     },
-    [advance('finish-new-write')],
-    [answer('The fixture now uses version 2.\n\nNext step: Run the fixture checks.')],
+    [plan({ [INSPECT]: 'completed', [CHANGE]: 'completed' })],
+    'The fixture now uses version 2.\n\nNext step: Run the fixture checks.',
   ], async ({ root, provider, packageFile }) => {
     const profile = path.join(root, 'electron-profile');
     const app = await electron.launch({

@@ -1,118 +1,138 @@
-# Plan: plain final reply
+# Plan: turn ends on the plain reply; the plan is a checklist
 
 Story bases: agent-cli `9f47813`, llm-runtime `f3dcd7b` (both clean at start).
 
 Baseline before changes: llm-runtime `npm test` 293/293; agent-cli `test:unit` 201/201; agent-cli
 `test:e2e` (only `tests/e2e/agent-cli.e2e.test.js`) has 4 live Google scenarios failing with HTTP
-402 (prepaid credits depleted, outside this story). The scripted `live-turn-progress` file (CLI and
-Electron) is not in a script; it is run directly. `test:e2e:electron` is a live Gemini test and
-cannot run while the key is depleted, so Electron's `ask_user_input` flow is covered by the default
-`humanInputAvailable = true` (unit test: no `builtIns` passed) rather than live.
+402 (prepaid credits depleted); they pass on ollama/gemma4:e4b from a scratch copy (4/4). The
+scripted `live-turn-progress` file (CLI and Electron) is run directly. `test:e2e:electron` is a live
+Gemini test and cannot run while the key is depleted.
+
+## Done so far (committed)
+
+- llm-runtime `8c780cb`: `defaultTextResponseMode: 'final_text'` accepts a non-truncated plain reply
+  (facade maps it to the loop's `'permissive'` and classifies text as final after the length check
+  and an explicit mutation gate). Docs `b1deb7a`, `3c9a3bf`.
+- agent-cli `5eb1785`, `093dccf`: passes `'final_text'`; full built-in map without `ask_user_input`
+  when no prompt can answer; scripted e2e `plain-final-reply.e2e.test.js` in `test:e2e`.
+- AR rounds 1–3 passed; CR rounds 1–2 passed (non-low risk).
+
+## Evidence that changed the design
+
+First live run of the built CLI: gemma receiver turns ended through `final_answer` 7/8, losing the
+stop token. Scratch variants (receiver, gemma): agent-cli prompt without `final_answer` 3/5; plus
+runtime contract asking for plain text 3/10; plus `final_answer` not offered 0/10.
+
+Comparison with shipped tools (Codex 0.174 binary strings, Copilot extension in the VS Code bundle,
+microsoft/FreeHand source): all end the turn on a reply without tool calls and print it; none offers
+a final-answer or blocked tool; Codex/Copilot/Claude Code plans are model-maintained checklists
+(`update_plan` with `step`/`status` and `explanation` in Codex) that never gate the turn end. User
+decisions: keep the checklist and drop the gates; offer no control tools.
 
 ## Decisions
 
-- **New value for the existing runtime option.** `LLMRuntimeCompleteOptions.defaultTextResponseMode`
-  gains `'final_text'`: a non-truncated plain text reply ends the run as its final answer. The
-  facade (`runtime.ts` `runRuntimeCompletion`, shared by `complete()` and `streamComplete()`) maps it
-  to the loop's `'permissive'` and, in its `classifyTextResponse`, returns `verified_final_response`
-  after the `stopKind: 'length'` check and after an explicit mutation `completionGate` (which keeps
-  priority), before the existing evidence checks. `onTextResponse` already appends the assistant
-  message once and sets `output`.
-  Why not redefine `'permissive'`: rlpCRM (`api/src/runtime/runChatCompletion.ts:377`, registry
-  0.10.0) and rlp_mobile_chat (`^0.6.6`) already pass it; rlpCRM takes its answer from `answer_delta` or the completed `output`, so a new
-  meaning would make it show unrequested narration as the answer after an upgrade. Why not
-  `rejectedTextRetryLimit: 0`: it ends as `status: 'failed'` with an error string that agent-cli
-  must parse, and skips the plan check. The new value is an additive API change, not a user flag.
-- **agent-cli passes `defaultTextResponseMode: 'final_text'`** in `runChatTurn`. The existing
-  `handleCompletedOutput` → `resolvePlainCompletion` plan check runs on both stream and non-stream
-  paths, so unfinished plan steps still continue the turn. No plan code change.
-- **Prompt:** replace agent-cli's two final-reply lines with: give the final reply as plain text,
-  shown exactly as written; use `final_answer` only to report partial results when the work cannot
-  continue. Keep the plan and next-step lines. The runtime's injected loop contract still says
-  "prefer `final_answer`"; leave it unless live turns show it matters (threshold below).
-- **History:** no trimmed compare. Providers set `assistantMessage.content` equal to the text, so the
-  existing exact compare keeps one copy; the measured duplicates came from the rejected draft and the
-  `final_answer` copy, both gone on the new path. Tests assert one saved reply.
-- **No `ask_user_input` without input (user decision: the question comes back as reply text).**
-  `runChatTurn` gains `humanInputAvailable` (default `true`). When `false` it passes a complete
-  `builtIns` map: every built-in `true` except `ask_user_input: false`, typed
-  `satisfies Record<BuiltInToolName, boolean>` so a new runtime built-in breaks the type check
-  instead of being silently dropped (object selections are allowlists in `builtins.ts:328-355`).
-  The CLI turn executor passes `Boolean(inputPrompt)`. Electron and interactive sessions keep it.
-- **Streaming display:** `text_delta` stays ignored; an accepted plain reply prints once when the
-  `completed` event arrives (existing code path). Documented, not changed here.
-- **Dependency rollout:** agent-cli resolves `node_modules/llm-runtime -> ../../llm-runtime` and
-  imports its built `dist/`; rebuild llm-runtime before agent-cli. A registry install of 0.10.0
-  would lack `'final_text'` and fail the type check; the scripted e2e "one request per plain reply"
-  catches a behavioural revert. Version bump and publication stay with the user.
+- **llm-runtime, `'final_text'` offers no control tools.** The loop's `complete` wrapper gets an
+  internal option to skip adding the control tool definitions; the facade sets it for `'final_text'`.
+  The reserved-name collision assert still runs, so a host tool named `final_answer` or `blocked` is
+  rejected rather than hijacked by name-based control parsing (AR4 N1). The protocol-violation
+  instruction (`completion-loop.ts:284`) also follows the offered tools. Control
+  calls a model emits anyway are still parsed by name (`completion-loop.ts:1218`): `final_answer`
+  completes with its answer, `blocked` fails.
+- **The loop contract follows the tools offered**, computed where it is injected: the loop wrapper
+  (`mergeCompletionLoopSystemPrompt`, from the request's `extraTools`) and `injectToolGuidance`
+  (`runtime.ts`, from the resolved tools), so every model call agrees (AR round 3). Without
+  `final_answer`, the line "prefer finishing by calling `final_answer`" becomes "When the task is
+  done, reply without calling a tool: that reply ends the turn, so say what was produced and where."
+  (FreeHand's wording), the `final_answer` stop item is dropped, and "reporting a real permission,
+  capability, or safety block" becomes "explaining in your reply a real permission, capability, or
+  safety block" (AR4 N2). With control tools offered, the text is unchanged.
+- **agent-cli plan = Codex-style checklist.** `update_plan({ explanation?, plan: [{ step, status }] })`
+  with statuses `pending | in_progress | completed`, 1–10 steps, at most one `in_progress`; each call
+  replaces the list. The host validates shape only. The snapshot keeps today's shape for the CLI and
+  Electron renderers (`in_progress` → `working`; `explanation` → `reason`). `settle` stays for display:
+  open steps become Unfinished at turn end, Stopped on cancellation. Removed: declared operations,
+  receipt matching (`observeTool`, `matches`, `confirmsSuccess`, `noteFailure`,
+  `describeToolFailureArtifact`, `isSubstantiveTool`, `previousBatch`), `resolvePlainCompletion`, the
+  plan continuation instruction and retry, the unfinished notice. Kept: approval exemption for
+  `update_plan`, plan messages omitted from saved history, `waitForInput`, display `settle`.
+- **Mixed `ask_user_input` batch guard stays, independent of the plan (AR4 B3).** The runtime hands a
+  batch containing a host-owned call back whole, and agent-cli only handles `ask_user_input`, so a
+  batch mixing it with other calls must still fail before the user is asked. Move the check out of
+  the plan-only boundary hook so it applies to every turn where `ask_user_input` is offered; without
+  a prompt the tool is not offered, a stray call gets an ordinary tool error, and the turn must not
+  fail (AR5 note 1). `settle`'s reason becomes "The turn ended before all steps were marked
+  completed." (AR5 note 3)
+- **Rejected-text fallback removed (AR4 N3).** Under `'final_text'` it is reachable only for
+  truncated text after an answered interaction and would print that text with exit 0; remove
+  `extractRejectedTextResponse` and its three uses so such a turn fails.
+- **CLI checklist renderer (AR4 B2).** Whole-list replacement can rename or remove steps at the same
+  position; `turn-executor.ts` compares labels too and prints the full list when the step count or any
+  label changes. Electron re-renders the snapshot and needs no change.
+- **Prompt (agent-cli):** keep going until the task is done; a reply without a tool call ends the
+  turn and is shown exactly as written, so say what was produced and where, or what remains if the
+  work cannot continue. Plan line in Codex terms: use `update_plan` for multi-step work, not for
+  simple requests; mark steps as you go; pair plan updates with real work.
+- Unchanged from before: full built-in map without `ask_user_input` when no prompt; no trimmed
+  compare; streaming prints the accepted reply once; local llm-runtime checkout (publication and the
+  dependency bump stay with the user).
 
 ## Risks
 
-- A coding turn that narrates ("Let me check the file…") without a plan now ends there; the plan
-  rule covers multi-step workspace work only. Watched by the live ending-kind record and existing
-  e2e scenarios.
-- Models may keep calling `final_answer` because of the runtime's loop contract. Threshold: more
-  than 1 in 10 live turns per model ending through `final_answer` → make that contract line follow
-  `'final_text'` in llm-runtime (return to AR).
-- The rejected-text fallback in agent-cli becomes nearly unreachable; leave it (later removal-only
-  release), do not extend it.
+- Weaker models may end early without the gate (FreeHand reports weaker models doing better with
+  structured harnesses). Watch: the live multi-step task. If gemma ends without completing it in 2 of
+  3 runs, report to the user with the transcripts; do not re-add gates in this story.
+- Removing tests: the deleted e2e scenarios only assert gate behaviour the user chose to drop; the
+  remaining scenarios cover direct answers, history without plan metadata, read permission and the
+  Electron card.
 
 ## Phased Tasks
 
-### 1. Probe (bounded, first)
+### 1–3. Plain final reply, human-input map (done; see above)
 
-- [x] With the llm-runtime facade change built and the scripted loopback provider: a plain reply
-      with `'final_text'` completes in one request via `complete()` and `streamComplete()`; with
-      `'permissive'` or no option it is still rejected; the complete `builtIns` map removes only
-      `ask_user_input` from the request's tool list. Stop and return to AR if any fails.
+- [x] Probe, llm-runtime `'final_text'`, agent-cli wiring, tests and docs.
 
-Probe result (scratch script, built llm-runtime, scripted provider): `'final_text'` completed in
-1 request via `complete()` and `streamComplete()` with exact output saved once; `'permissive'` and
-the default ended `max_iterations` after 3 requests; the full map removed only `ask_user_input`
-(12 → 11 tools). Passed.
+### 4. llm-runtime: no control tools under `'final_text'`
 
-### 2. llm-runtime
+Milestone llm-runtime `912b96a`: `npm run check`, `npm test` 304/304, `npm run build`.
 
-- [x] `src/types.ts`: add `'final_text'` to `LLMRuntimeDefaultTextResponseMode` with a doc comment.
-- [x] `src/runtime.ts`: map to the loop mode and accept plain text as above.
-- [x] `tests/llm`: `'final_text'` plain reply completes (both entry points, one model call, text
-      saved once); `'permissive'` and default still reject; `stopKind: 'length'` still rejected;
-      mutation `completionGate` still enforced.
-- [x] `README.md` Completion section (stop rules README:189-204 and result list), `types.ts` doc
-      comment describing all three values, `.wiki/entities/public-types.md`, and a new
-      `## [Unreleased]` / Added entry in `CHANGELOG.md`.
-- [x] `npm test`, `npm run build`.
 
-Milestone: llm-runtime `8c780cb` — `npm run check`, `npm test` 300/300, `npm run build` passed.
+- [x] `src/completion-loop.ts`: internal option to skip control tools; contract variant chosen from
+      the request's tools in `mergeCompletionLoopSystemPrompt`.
+- [x] `src/prompt-contracts.ts`: contract text without `final_answer`; header comment.
+- [x] `src/runtime.ts`: set the option for `'final_text'`; `injectToolGuidance` picks the variant from
+      the resolved tools.
+- [x] Tests: under `'final_text'` no `final_answer`/`blocked` in any request's tools and the no-tool
+      contract in the system prompt on the first and second model call; a `final_answer` call still
+      completes and a `blocked` call fails; a host tool named `final_answer` is still rejected;
+      default mode keeps both tools and today's text.
+- [x] Docs: README Completion (including "the runtime still injects `final_answer` and `blocked`"), CHANGELOG, `.wiki/concepts/system-prompt-schema.md`,
+      `.wiki/features/src-completion-loop.md`, `.wiki/concepts/generate-vs-complete.md`.
+- [x] `npm run check`, `npm test`, `npm run build`.
 
-### 3. agent-cli
+### 5. agent-cli: checklist plan and turn-ending prompt
 
-- [x] `core/agent-runtime.ts`: pass `'final_text'`; `humanInputAvailable` with the full map.
-- [x] `core/agent-files.ts`: final-reply prompt lines.
-- [x] `cli/src/turn-executor.ts`: pass `humanInputAvailable: Boolean(inputPrompt)`.
-- [x] Unit tests (`tests/unit/agent-runtime.test.js`, `agent-files.test.js`) for the changed rules.
-- [x] Scripted e2e (`tests/e2e/plain-final-reply.e2e.test.js`, added to `test:e2e`): a reply with
-      `@name` lines and a tag is stdout exactly and saved once, in one request, streaming and
-      stream-off; a plain reply after a read tool ends the turn; a one-shot non-TTY request offers
-      every other built-in but not `ask_user_input`. Unfinished plan steps continuing is covered by
-      the existing `live-turn-progress` scenario "finishes with one plain-text reply after fixing a
-      failed check" (narration after a write gets the plan continuation instruction).
-- [x] `README.md`, `.wiki/flows/chat-turn-lifecycle.md`; superseded note in
-      `.docs/reqs/2026/12/09/req-live-turn-progress.md`; rebuild `bin/agent-cli.js`.
-- [x] `npm run check`, `npm run build`, `npm run electron:build`.
+Verification: `npm run check`, `test:unit` 214/214, `live-turn-progress` 9/9 (CLI and Electron),
+`plain-final-reply` e2e 4/4, Ollama copy of the live e2e 4/4. `agent-cli.e2e` live Gemini scenarios
+still fail with 402 (credits), as at baseline. Departure: the mixed-batch CLI scenario became the
+no-terminal case (a stray `ask_user_input` gets a tool error and the turn continues), because e2e
+runs have no TTY and so no `ask_user_input`; the guard itself is covered by a unit test and Electron.
 
-## Architecture review
 
-AR fixed: a full `builtIns` map replaces the allowlist-breaking partial map; a new
-`'final_text'` value replaces redefining `'permissive'`; ending kind is measured; the trimmed compare
-is dropped. Rerun result passed (round 2). Wording fixes from round 2 applied: rlpCRM evidence,
-Scenario 1 measurement, CHANGELOG/docs targets.
+- [x] `core/turn-plan.ts` rewrite; `core/agent-runtime.ts` gate and fallback removal, generalized
+      mixed-batch guard; `core/agent-files.ts` prompt; `cli/src/turn-executor.ts` renderer labels.
+- [x] Unit tests for the checklist (valid list, two `in_progress` rejected, replacement, settle) and
+      prompt wording.
+- [x] `tests/e2e/live-turn-progress.e2e.test.js`: adapt direct answer (no control tools offered),
+      history without plan metadata, read permission, revision (replacement with changed labels and
+      explanation, covers B2) and the Electron card; keep the mixed clarification batch; drop the
+      receipt/evidence scenarios (:151, :171, :234, :265, :282, :295, :315, :337, :361, :377); add:
+      plain reply with open steps prints the reply and shows Unfinished (streaming and stream-off),
+      invalid list and two `in_progress` rejected, plan updates add no model calls. Run with
+      `npm run electron:build && npx vitest run tests/e2e/live-turn-progress.e2e.test.js`.
+- [x] `README.md`, `.wiki/flows/chat-turn-lifecycle.md`; superseded notes on the live-turn-progress
+      REQ, plan and test spec; rebuild `bin/agent-cli.js` and Electron.
+- [x] `npm run check`, `npm run build`, `npm run electron:build`, unit and scripted e2e.
 
-AR risk: non-low — the default turn ending changes for CLI and Electron through shared core, and
-agent-cli depends on an unpublished additive llm-runtime API from the local checkout.
-
-AR review round: 2; reviewer: reused.
-
-### 4. Live
+### 6. Live
 
 - [ ] Run `.docs/tests/test-plain-final-reply.md`.

@@ -192,8 +192,10 @@ describe('agent-files', () => {
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Prefer workspace evidence over speculation');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Use available read-only tools before asking the user');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('use `load_skill` when a relevant skill is available');
-    expect(DEFAULT_SYSTEM_PROMPT).toContain('Give your final reply as plain text; it is shown to the user exactly as you write it.');
-    expect(DEFAULT_SYSTEM_PROMPT).toContain('Use the `final_answer` control tool only to report a partial result');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('Keep going until the task is completely resolved before ending your turn.');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('A reply without a tool call ends your turn and is shown to the user exactly as you write it');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('keep one step in_progress, and mark steps completed as you finish them');
+    expect(DEFAULT_SYSTEM_PROMPT).not.toContain('final_answer');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Do not reveal secret values by default');
   });
 

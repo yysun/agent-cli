@@ -305,9 +305,12 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
           const lines: string[] = [];
           if (plan.status !== previousPlan?.status) lines.push(PLAN_STATUS_LABELS[plan.status]);
           if (plan.reason && plan.reason !== previousPlan?.reason) lines.push(plan.reason);
+          // Each update replaces the list; reprint it whole when steps were added, removed or renamed.
+          const reshaped = plan.steps.length !== previousPlan?.steps.length
+            || plan.steps.some((step, index) => step.label !== previousPlan?.steps[index]?.label);
           plan.steps.forEach((step, index) => {
             const previous = previousPlan?.steps[index];
-            if (step.status === previous?.status && step.detail === previous.detail) return;
+            if (!reshaped && step.status === previous?.status && step.detail === previous.detail) return;
             const detail = step.detail ? ` · ${step.detail}` : '';
             lines.push(`  ${index + 1}. ${step.label} [${STEP_STATUS_LABELS[step.status]}]${detail}`);
           });

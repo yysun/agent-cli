@@ -1,5 +1,7 @@
 # Live turn progress acceptance
 
+> Superseded in part by [req-plain-final-reply](../reqs/2026/12/09/req-plain-final-reply.md): the checklist is now model-maintained (`update_plan` with the whole list and statuses); steps are not matched against tool results, a plain reply with open steps ends the turn and is printed, and the unfinished notice is gone.
+
 Use disposable workspaces and a scripted OpenAI-compatible loopback fixture. Keep synthetic provider configuration and fixture content local. Exercise the linked `llm-runtime` 0.10.0 package through the built CLI and the Electron main/preload/renderer entry points. Check the provider request history for round count and replayed tool protocol.
 
 ```sh

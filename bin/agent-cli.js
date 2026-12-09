@@ -212,7 +212,6 @@ function loadPersistedRuntimeConfig() {
 }
 
 // core/agent-runtime.ts
-import { resolve as resolvePath } from "node:path";
 import {
   complete,
   createAskUserInputResult,
@@ -325,8 +324,9 @@ var DEFAULT_SYSTEM_PROMPT = [
   "Prefer workspace evidence over speculation when an answer depends on files, configuration, environment variables, logs, generated outputs, or repository state.",
   "Use available read-only tools before asking the user for information that may already exist in the workspace.",
   "When a task depends on domain-specific instructions, procedures, or contracts, use `load_skill` when a relevant skill is available.",
-  "When `update_plan` is available, show two to five concrete steps before substantive work on multi-step workspace tasks. Skip plans for direct answers and simple one-action requests. Put plan updates first when batching them with subsequent work. Only advance after checking the actual result, and revise with a brief public explanation if you need to change the remaining work. Keep `ask_user_input` and terminal control calls in their own responses.",
-  "Give your final reply as plain text; it is shown to the user exactly as you write it. Use the `final_answer` control tool only to report a partial result when the work cannot continue.",
+  "Keep going until the task is completely resolved before ending your turn.",
+  "When `update_plan` is available, use it for multi-step work, not for direct answers or simple one-action requests: list short steps, keep one step in_progress, and mark steps completed as you finish them. Update the plan alongside real work, and explain changes to it briefly. Keep `ask_user_input` calls in their own responses.",
+  "A reply without a tool call ends your turn and is shown to the user exactly as you write it, so say what was produced and where, or what remains if the work cannot continue.",
   "When you have a useful partial result, explain what was done and what failed or remains unverified in the final reply. When there is a useful follow-up, end the final reply with \u201CNext step:\u201D and one specific suggestion. Respect exact-output and format requests, and skip the suggestion when the user has no useful next action.",
   "Do not claim files, configuration, or prerequisites are missing until you have inspected likely sources when appropriate.",
   "Do not reveal secret values by default; report presence, absence, or non-sensitive metadata unless the user explicitly asks to inspect file contents."
@@ -493,15 +493,8 @@ function buildSkillInventoryMessage(skills) {
 
 // core/turn-plan.ts
 var PLAN_TOOL_NAME = "update_plan";
-var WORKSPACE_TOOLS = [
-  "read_file",
-  "list_files",
-  "search_files",
-  "path_exists",
-  "write_file",
-  "create_directory",
-  "shell_cmd"
-];
+var MAX_STEPS = 10;
+var MAX_UPDATES = 24;
 var STEP_STATUS_LABELS = {
   pending: "Planned",
   working: "Working",
@@ -517,88 +510,37 @@ var PLAN_STATUS_LABELS = {
   unfinished: "Plan unfinished",
   stopped: "Plan stopped"
 };
-function record(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
-}
-function readResult(value) {
-  if (typeof value !== "string") return record(value);
-  try {
-    return record(JSON.parse(value));
-  } catch {
-    return void 0;
-  }
-}
+var MODEL_STATUSES = {
+  pending: "pending",
+  in_progress: "working",
+  completed: "completed"
+};
 function publicText(value, maxLength) {
   if (typeof value !== "string") return "";
   const text = value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim();
   return text.length <= maxLength ? text : "";
 }
-function readSteps(value, minimum) {
-  if (!Array.isArray(value) || value.length < minimum || value.length > 5) return void 0;
+function readSteps(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_STEPS) return void 0;
   const steps = [];
   for (const item of value) {
-    const definition = record(item);
-    const label = publicText(definition?.label, 120);
-    const tool = WORKSPACE_TOOLS.find((candidate) => candidate === definition?.tool);
-    const target = typeof definition?.target === "string" ? definition.target : "";
-    const parameters = definition?.parameters ?? [];
-    const directory = commandDirectory(definition?.directory);
-    const pattern = String(definition?.pattern ?? "").trim();
-    if (!label || !tool || !target || !Array.isArray(parameters) || parameters.length > 40 || !parameters.every((part) => typeof part === "string") || tool === "search_files" && !pattern) return void 0;
-    steps.push({ label, status: "pending", evidence: { tool, target, parameters, directory, pattern } });
+    const entry = item && typeof item === "object" ? item : {};
+    const label = publicText(entry.step, 120);
+    const status = MODEL_STATUSES[String(entry.status)];
+    if (!label || !status) return void 0;
+    steps.push({ label, status });
   }
-  return steps;
-}
-function confirmsSuccess(name, result, data) {
-  if (data?.ok === false || data?.status === "error" || data?.status === "failed") return false;
-  switch (name) {
-    case "read_file":
-      return typeof data?.filePath === "string" && typeof data.content === "string";
-    case "list_files":
-    case "search_files":
-      return Array.isArray(data?.entries);
-    case "path_exists":
-      return typeof data?.exists === "boolean";
-    case "write_file":
-    case "create_directory":
-      return data?.ok === true && data.status === "success";
-    case "shell_cmd":
-      return data?.ok === true && data.exit_code === 0 || typeof result === "string" && /^status: success\r?\nexit_code: 0\r?\n/u.test(result);
-    default:
-      return false;
-  }
-}
-function commandDirectory(value) {
-  return typeof value === "string" && value.trim() ? value : ".";
-}
-function commandParameters(value) {
-  if (Array.isArray(value)) return value;
-  return typeof value === "string" && value ? [value] : [];
-}
-function describeToolFailureArtifact(content) {
-  const result = readResult(content);
-  if (result?.errorType !== "tool_execution_failed") return void 0;
-  if (result.code === "invalid_arguments_json" || result.code === "invalid_arguments_shape" || result.code === "batch_preflight_failed") {
-    return "A tool batch was rejected because its arguments were invalid.";
-  }
-  return "A tool did not confirm success for this step.";
+  return steps.filter((step) => step.status === "working").length <= 1 ? steps : void 0;
 }
 var TurnPlan = class {
-  constructor(publish, resolvePath2) {
+  constructor(publish) {
     this.publish = publish;
-    this.resolvePath = resolvePath2;
   }
   publish;
-  resolvePath;
   steps = [];
   status = "running";
   reason;
-  active;
-  workStarted = false;
-  untrackedWork = false;
-  matchingResult = false;
-  retriedPlainCompletionFor;
-  proposalCount = 0;
+  updates = 0;
   get exists() {
     return this.steps.length > 0;
   }
@@ -606,124 +548,49 @@ var TurnPlan = class {
     return {
       name: PLAN_TOOL_NAME,
       evidenceKind: "none",
-      description: "Show a short checklist for a multi-step workspace turn. Use set(steps) before work, advance after seeing the declared operation succeed, and revise(steps,reason) to replace unfinished work when scope changes or a step fails. The first step starts immediately. An advance activates the next step. Each step declares {label,tool,target}: target is the exact path or shell executable. For shell_cmd include the exact parameters in order and directory if set. For search_files include the exact pattern. Keep public labels and revision reasons concise. A plan update can precede the next work call in the same response.",
+      description: "Updates the task plan shown to the user. Provide an optional explanation and the whole list of steps, each with a status. At most one step can be in_progress at a time.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["set", "advance", "revise"] },
-          steps: {
+          explanation: { type: "string", maxLength: 220 },
+          plan: {
             type: "array",
             minItems: 1,
-            maxItems: 5,
+            maxItems: MAX_STEPS,
+            description: "The list of steps",
             items: {
               type: "object",
               properties: {
-                label: { type: "string", minLength: 1, maxLength: 120 },
-                tool: { type: "string", enum: [...WORKSPACE_TOOLS] },
-                target: { type: "string", minLength: 1 },
-                parameters: { type: "array", maxItems: 40, items: { type: "string" } },
-                directory: { type: "string", minLength: 1 },
-                pattern: { type: "string", minLength: 1 }
+                step: { type: "string", minLength: 1, maxLength: 120 },
+                status: { type: "string", enum: ["pending", "in_progress", "completed"] }
               },
-              required: ["label", "tool", "target"],
+              required: ["step", "status"],
               additionalProperties: false
             }
-          },
-          reason: { type: "string", minLength: 1, maxLength: 220 }
+          }
         },
-        required: ["action"],
+        required: ["plan"],
         additionalProperties: false
       },
-      execute: (args) => this.propose(args)
+      execute: (args) => this.update(args)
     };
   }
   snapshot() {
-    this.publish({
-      status: this.status,
-      reason: this.reason,
-      steps: this.steps.map(({ label, status, detail }) => ({ label, status, detail }))
-    });
+    this.publish({ status: this.status, reason: this.reason, steps: this.steps.map((step) => ({ ...step })) });
   }
-  activateNext() {
-    this.active = this.steps.find((step) => step.status === "pending");
-    if (this.active) this.active.status = "working";
-    this.matchingResult = false;
-  }
-  advanceActiveStep() {
-    if (!this.active || this.active.detail || !this.matchingResult) return false;
-    this.active.status = "completed";
-    this.activateNext();
-    return true;
-  }
-  resolvePlainCompletion() {
-    if (!this.active) return "complete";
-    if (!this.steps.some((step) => step.status === "pending") && this.advanceActiveStep()) return "complete";
-    if (this.retriedPlainCompletionFor === this.active) return "unfinished";
-    this.retriedPlainCompletionFor = this.active;
-    return "retry";
-  }
-  propose(args) {
-    if (++this.proposalCount > 24) return { accepted: false, error: "Plan update limit reached." };
-    if (args.action === "advance") {
-      if ("steps" in args || "reason" in args || !this.advanceActiveStep()) {
-        return { accepted: false, error: "Advance only after matching successful work without failed or unverified results." };
-      }
-    } else if (args.action === "set") {
-      const steps = readSteps(args.steps, 2);
-      if ("reason" in args || this.exists || this.workStarted || !steps) {
-        return { accepted: false, error: "Set two to five steps once, before starting substantive work." };
-      }
-      this.steps = steps;
-      this.activateNext();
-    } else if (args.action === "revise") {
-      const steps = readSteps(args.steps, 1);
-      const reason = publicText(args.reason, 220);
-      if (!this.exists || !steps || !reason || this.steps.length + steps.length > 10) {
-        return { accepted: false, error: "Provide a short reason and one to five replacement steps, within the checklist limit." };
-      }
-      for (const step of this.steps) {
-        if (step.status === "pending" || step.status === "working") step.status = "revised";
-      }
-      this.steps.push(...steps);
-      this.reason = reason;
-      this.activateNext();
-    } else {
-      return { accepted: false, error: "Unknown plan action." };
+  update(args) {
+    if (++this.updates > MAX_UPDATES) return { accepted: false, error: "Plan update limit reached." };
+    const steps = readSteps(args.plan);
+    if (!steps) {
+      return {
+        accepted: false,
+        error: `Send 1 to ${MAX_STEPS} steps, each with a short step text and a status of pending, in_progress or completed, with at most one in_progress.`
+      };
     }
+    this.steps = steps;
+    this.reason = publicText(args.explanation, 220) || void 0;
     this.snapshot();
     return { accepted: true };
-  }
-  matches(expected, name, args, data) {
-    if (expected.tool !== name) return false;
-    if (name === "shell_cmd") {
-      const parameters = commandParameters(args.parameters);
-      return expected.target.trim() === String(args.command ?? "").trim() && this.resolvePath(expected.directory) === this.resolvePath(commandDirectory(args.directory)) && expected.parameters.length === parameters.length && expected.parameters.every((part, index) => part === parameters[index]);
-    }
-    const target = name === "read_file" || name === "write_file" ? data?.filePath : data?.path;
-    return typeof target === "string" && this.resolvePath(expected.target) === this.resolvePath(target) && (name !== "search_files" || expected.pattern === data?.pattern);
-  }
-  observeTool(name, args, result) {
-    this.workStarted = true;
-    if (!this.active) {
-      if (this.exists) this.untrackedWork = true;
-      return;
-    }
-    const data = readResult(result);
-    if (!confirmsSuccess(name, result, data)) {
-      const detail = name === "shell_cmd" ? "A command failed or did not report a successful exit." : "A tool did not confirm success for this step.";
-      this.noteFailure(detail);
-    } else if (this.matches(this.active.evidence, name, args, data)) {
-      this.matchingResult = true;
-    }
-  }
-  noteFailure(detail) {
-    if (!this.active) {
-      if (this.exists) this.untrackedWork = true;
-      return;
-    }
-    if (this.active.detail) return;
-    this.active.detail = detail;
-    this.snapshot();
   }
   waitForInput(waiting) {
     if (!this.exists) return;
@@ -732,10 +599,10 @@ var TurnPlan = class {
   }
   settle(outcome, reason) {
     if (!this.exists || this.status !== "running" && this.status !== "waiting") return;
-    const unfinished = this.steps.filter((step) => step.status === "pending" || step.status === "working");
-    this.status = outcome === "completed" && (unfinished.length > 0 || this.untrackedWork) ? "unfinished" : outcome;
-    this.reason = reason ?? (this.untrackedWork ? "Some work ran outside the checklist." : this.status === "unfinished" ? "The turn ended before all steps were confirmed." : this.reason);
-    for (const step of unfinished) step.status = this.status === "stopped" ? "stopped" : "unfinished";
+    const open = this.steps.filter((step) => step.status === "pending" || step.status === "working");
+    this.status = outcome === "completed" && open.length > 0 ? "unfinished" : outcome;
+    this.reason = reason ?? (this.status === "unfinished" ? "The turn ended before all steps were marked completed." : this.reason);
+    for (const step of open) step.status = this.status === "stopped" ? "stopped" : "unfinished";
     this.snapshot();
   }
 };
@@ -890,14 +757,6 @@ function buildBaseSystemMessages(builtInSystemPrompt, workspaceSystemPrompt, ski
 }
 var RUNTIME_CONTROL_TOOL_NAMES = /* @__PURE__ */ new Set(["final_answer", "need_user_input", "blocked"]);
 var RUNTIME_HUMAN_INPUT_TOOL_NAME = "ask_user_input";
-function isSubstantiveTool(name) {
-  return name !== PLAN_TOOL_NAME && name !== "load_skill" && name !== RUNTIME_HUMAN_INPUT_TOOL_NAME && !RUNTIME_CONTROL_TOOL_NAMES.has(name);
-}
-var REJECTED_TEXT_RESPONSE_PREFIX = "Assistant response did not complete the task with required evidence:";
-var PLAN_CONTINUATION_INSTRUCTION = {
-  role: "system",
-  content: "The execution plan still has required steps. Continue with the next planned operation. Use update_plan to advance after matching evidence or to revise the remaining work. If you cannot continue, use final_answer to describe the partial result and what remains."
-};
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -1001,13 +860,6 @@ function selectPersistableMessages(messages) {
     return true;
   });
   return retained.filter((message) => message?.role !== "tool" || retainedToolCallIds.has(message.tool_call_id));
-}
-function extractRejectedTextResponse(error) {
-  const message = String(error ?? "");
-  if (!message.startsWith(REJECTED_TEXT_RESPONSE_PREFIX)) {
-    return "";
-  }
-  return message.slice(REJECTED_TEXT_RESPONSE_PREFIX.length).trim();
 }
 function selectContextMessages(messages, historyMessageLimit) {
   if (typeof historyMessageLimit !== "number" || !Number.isInteger(historyMessageLimit) || historyMessageLimit < 0) {
@@ -1117,21 +969,17 @@ async function runChatTurn({
     workspaceSystemPrompt ?? projectSystemPrompt,
     skillInventory
   );
-  const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate, (target) => resolvePath(WORKSPACE_ROOT, target)) : void 0;
+  const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate) : void 0;
   try {
     const persistedMessages = [...chat.messages, pendingUserMessage];
     const publicMessages = () => plan ? withoutPlanMessages(persistedMessages) : persistedMessages;
     const toolStartTimes = /* @__PURE__ */ new Map();
     const emittedToolCallIds = /* @__PURE__ */ new Set();
-    let previousBatch = /* @__PURE__ */ new Set();
     let finalText = "";
     let streamedAssistantText = "";
-    let fallbackRejectedText = "";
     let failureError = null;
     let turnCancellation = null;
     let pendingToolCalls = [];
-    let lastResponseWasText = false;
-    let planContinuation;
     const completionOptions = {
       environment: runtime,
       // Like Claude Code and Codex, a plain reply (no tool calls) ends the turn and is the output.
@@ -1145,22 +993,11 @@ async function runChatTurn({
       ...typeof runtimeAgentConfig.maxTokens === "number" ? { maxTokens: runtimeAgentConfig.maxTokens } : {},
       ...typeof runtimeAgentConfig.maxToolTurns === "number" ? { maxConsecutiveToolTurns: runtimeAgentConfig.maxToolTurns } : {},
       ...runtimeAgentConfig.webSearch !== void 0 ? { webSearch: runtimeAgentConfig.webSearch } : {},
-      ...plan ? {
-        extraTools: [plan.tool()],
-        onCompletedModelBoundary: ({ requestMessages, response }) => {
-          lastResponseWasText = response.type === "text";
-          if (plan.exists && previousBatch.size) {
-            for (let index = requestMessages.length - 1; index >= 0; index--) {
-              const message = requestMessages[index];
-              if (message.role === "assistant" || message.role === "user") break;
-              if (message.role !== "tool" || !previousBatch.has(message.tool_call_id ?? "")) continue;
-              const failure = describeToolFailureArtifact(message.content);
-              if (failure) plan.noteFailure(failure);
-            }
-          }
+      ...plan ? { extraTools: [plan.tool()] } : {},
+      ...humanInputAvailable ? {
+        onCompletedModelBoundary: ({ response }) => {
           const calls = response.toolCalls ?? [];
-          previousBatch = new Set(calls.filter((call) => isSubstantiveTool(call.function.name)).map((call) => call.id));
-          if (response.stopKind !== "length" && calls.length > 1 && (plan.exists || calls.some((call) => call.function.name === PLAN_TOOL_NAME)) && calls.some((call) => call.function.name === RUNTIME_HUMAN_INPUT_TOOL_NAME)) {
+          if (response.stopKind !== "length" && calls.length > 1 && calls.some((call) => call.function.name === RUNTIME_HUMAN_INPUT_TOOL_NAME)) {
             throw new Error("Ask for clarification in a separate tool call.");
           }
         }
@@ -1202,30 +1039,11 @@ async function runChatTurn({
             context,
             executeDefault
           });
-          if (plan && isSubstantiveTool(toolName)) {
-            const result = handlerResult?.handled ? handlerResult.result : await executeDefault();
-            plan.observeTool(toolName, parsedArguments, result);
-            return { handled: true, result };
-          }
           return handlerResult?.handled ? { handled: true, result: handlerResult.result } : { handled: false };
         }
       } : {}
     };
     let resumeMessages = completionOptions.messages;
-    const handleCompletedOutput = (output, messages) => {
-      const decision = lastResponseWasText ? plan?.resolvePlainCompletion() : void 0;
-      if (decision !== "retry" && decision !== "unfinished") {
-        finalText = output;
-        return messages;
-      }
-      if (decision === "retry") {
-        planContinuation = [...messages.filter((message) => message !== PLAN_CONTINUATION_INSTRUCTION), PLAN_CONTINUATION_INSTRUCTION];
-      } else {
-        plan?.settle("unfinished");
-        finalText = "The plan still has unfinished work.";
-      }
-      return messages.slice(0, -1);
-    };
     const handlePendingToolCalls = async () => {
       if (pendingToolCalls.length === 0 || typeof handleToolCall !== "function") {
         return false;
@@ -1326,27 +1144,18 @@ async function runChatTurn({
         });
       }
       completionOptions.messages = [...resumeMessages, ...toolMessages];
-      previousBatch.clear();
       pendingToolCalls = [];
       return true;
     };
     while (true) {
       pendingToolCalls = [];
       resumeMessages = completionOptions.messages;
-      lastResponseWasText = false;
-      planContinuation = void 0;
       if (!stream) {
         const completionResult = await complete(completionOptions);
         emitModelResponse(onModelResponse, completionResult.raw, void 0);
         resumeMessages = completionResult.messages ?? completionOptions.messages;
-        let messagesToPersist = resumeMessages;
         if (completionResult.status === "failed") {
-          const rejectedText = extractRejectedTextResponse(completionResult.error);
-          if (rejectedText) {
-            finalText = rejectedText;
-          } else {
-            failureError = String(completionResult.error || "LLM turn failed.");
-          }
+          failureError = String(completionResult.error || "LLM turn failed.");
         } else if (completionResult.status === "tool_calls") {
           pendingToolCalls = completionResult.toolCalls ?? [];
         } else if (completionResult.status === "cancelled") {
@@ -1356,12 +1165,12 @@ async function runChatTurn({
             failureError = "LLM turn was cancelled without cancellation metadata.";
           }
         } else if (completionResult.status === "completed" && typeof completionResult.output === "string") {
-          messagesToPersist = handleCompletedOutput(completionResult.output, resumeMessages);
+          finalText = completionResult.output;
         } else {
           failureError = `LLM turn failed with status ${completionResult.status}.`;
         }
         const newMessages = selectNewRuntimeMessages(
-          messagesToPersist,
+          resumeMessages,
           completionOptions.messages.length
         );
         const runtimeMessages = plan ? withoutPlanMessages(newMessages) : newMessages;
@@ -1451,8 +1260,7 @@ async function runChatTurn({
             case "completed":
               emitModelResponse(onModelResponse, event.result.raw, void 0);
               if (event.result.status === "completed" && typeof event.result.output === "string") {
-                handleCompletedOutput(event.result.output, event.result.messages);
-                if (planContinuation) break;
+                finalText = event.result.output;
                 plan?.settle("completed");
                 if (typeof onStreamChunk === "function") {
                   const remainingFinalText = finalText.startsWith(streamedAssistantText) ? finalText.slice(streamedAssistantText.length) : streamedAssistantText ? "" : finalText;
@@ -1494,23 +1302,12 @@ async function runChatTurn({
               break;
             case "failed":
               emitModelResponse(onModelResponse, event.result.raw, void 0);
-              {
-                const rejectedText = extractRejectedTextResponse(event.result.error);
-                if (rejectedText) {
-                  fallbackRejectedText = rejectedText;
-                } else {
-                  failureError = String(event.result.error || `LLM turn failed with status ${event.result.status}.`);
-                }
-              }
+              failureError = String(event.result.error || `LLM turn failed with status ${event.result.status}.`);
               break;
             default:
               break;
           }
         }
-      }
-      if (planContinuation) {
-        completionOptions.messages = planContinuation;
-        continue;
       }
       if (failureError || turnCancellation || pendingToolCalls.length === 0) {
         break;
@@ -1518,19 +1315,6 @@ async function runChatTurn({
       if (!await handlePendingToolCalls()) {
         break;
       }
-    }
-    if (!turnCancellation && !finalText.trim() && fallbackRejectedText) {
-      plan?.settle("unfinished");
-      finalText = fallbackRejectedText;
-      if (typeof onStreamChunk === "function" && !streamedAssistantText) {
-        streamedAssistantText = fallbackRejectedText;
-        onStreamChunk({ content: fallbackRejectedText });
-      }
-      persistedMessages.push({
-        role: "assistant",
-        content: fallbackRejectedText,
-        createdAt: (/* @__PURE__ */ new Date()).toISOString()
-      });
     }
     if (failureError) {
       throw new Error(failureError);
@@ -2138,12 +1922,12 @@ function parseJsonRecord(value) {
     return null;
   }
 }
-function hasOnlyKeys(record2, allowedKeys) {
+function hasOnlyKeys(record, allowedKeys) {
   const allowed = new Set(allowedKeys);
-  return Object.keys(record2).every((key) => allowed.has(key));
+  return Object.keys(record).every((key) => allowed.has(key));
 }
-function readRequiredString(record2, fieldName) {
-  const value = record2[fieldName];
+function readRequiredString(record, fieldName) {
+  const value = record[fieldName];
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 function sanitizeDisplayText(value) {
@@ -2201,22 +1985,22 @@ function parseHumanInputRequest(toolName, payload, fallbackRequestId = "") {
   if (!isHumanInputToolName(toolName)) {
     return null;
   }
-  const record2 = parseJsonRecord(payload);
-  if (!record2 || !hasOnlyKeys(record2, ["type", "allowSkip", "questions"])) {
+  const record = parseJsonRecord(payload);
+  if (!record || !hasOnlyKeys(record, ["type", "allowSkip", "questions"])) {
     return null;
   }
-  const rawType = record2.type;
+  const rawType = record.type;
   if (rawType !== void 0 && rawType !== "single-select" && rawType !== "multiple-select") {
     return null;
   }
-  if (record2.allowSkip !== void 0 && typeof record2.allowSkip !== "boolean") {
+  if (record.allowSkip !== void 0 && typeof record.allowSkip !== "boolean") {
     return null;
   }
-  if (!Array.isArray(record2.questions) || record2.questions.length === 0) {
+  if (!Array.isArray(record.questions) || record.questions.length === 0) {
     return null;
   }
   const type = rawType === "multiple-select" ? "multiple-select" : "single-select";
-  const questions = record2.questions.map((value) => parseHumanInputQuestion(value, type));
+  const questions = record.questions.map((value) => parseHumanInputQuestion(value, type));
   if (questions.some((question) => question === null)) {
     return null;
   }
@@ -2228,7 +2012,7 @@ function parseHumanInputRequest(toolName, payload, fallbackRequestId = "") {
     toolName: HUMAN_INPUT_TOOL_NAME,
     requestId: fallbackRequestId,
     type,
-    allowSkip: record2.allowSkip === true,
+    allowSkip: record.allowSkip === true,
     questions: normalizedQuestions
   };
 }
@@ -2481,36 +2265,36 @@ function previewLines(value, maxLines = MAX_PREVIEW_LINES, maxWidth = MAX_PREVIE
   }
   return lines.slice(0, maxLines);
 }
-function readFirstString(record2, ...keys) {
-  if (!record2) {
+function readFirstString(record, ...keys) {
+  if (!record) {
     return null;
   }
   for (const key of keys) {
-    const value = record2[key];
+    const value = record[key];
     if (typeof value === "string" && value.trim()) {
       return value;
     }
   }
   return null;
 }
-function readFirstNumber(record2, ...keys) {
-  if (!record2) {
+function readFirstNumber(record, ...keys) {
+  if (!record) {
     return null;
   }
   for (const key of keys) {
-    const value = record2[key];
+    const value = record[key];
     if (typeof value === "number" && Number.isFinite(value)) {
       return value;
     }
   }
   return null;
 }
-function readFirstBoolean(record2, ...keys) {
-  if (!record2) {
+function readFirstBoolean(record, ...keys) {
+  if (!record) {
     return null;
   }
   for (const key of keys) {
-    const value = record2[key];
+    const value = record[key];
     if (typeof value === "boolean") {
       return value;
     }
@@ -2528,12 +2312,12 @@ function formatLineCount(lineCount) {
   return `${lineCount} line${lineCount === 1 ? "" : "s"}`;
 }
 function formatRequestedLineSummary(args) {
-  const record2 = parseJsonRecord2(args);
-  if (!record2) {
+  const record = parseJsonRecord2(args);
+  if (!record) {
     return null;
   }
-  const startLine = readFirstNumber(record2, "startLine");
-  const endLine = readFirstNumber(record2, "endLine");
+  const startLine = readFirstNumber(record, "startLine");
+  const endLine = readFirstNumber(record, "endLine");
   if (startLine !== null && endLine !== null && startLine > 0 && endLine >= startLine) {
     return startLine === endLine ? `line ${startLine}` : `lines ${startLine}-${endLine}`;
   }
@@ -2597,26 +2381,26 @@ function summarizeLoadSkillCall(args) {
   return skillId ? truncateOneLine(skillId, MAX_COMMAND_WIDTH) : compactJsonPreview(args);
 }
 function summarizeGenericCall(args) {
-  const record2 = parseJsonRecord2(args);
-  if (!record2) {
+  const record = parseJsonRecord2(args);
+  if (!record) {
     return typeof args === "undefined" ? "" : compactJsonPreview(args);
   }
-  const value = readFirstString(record2, "url", "path", "filePath", "query", "pattern", "glob");
-  return value ? truncateOneLine(value, MAX_COMMAND_WIDTH) : compactJsonPreview(record2);
+  const value = readFirstString(record, "url", "path", "filePath", "query", "pattern", "glob");
+  return value ? truncateOneLine(value, MAX_COMMAND_WIDTH) : compactJsonPreview(record);
 }
-function inferOk(record2, fallback = true) {
-  if (!record2) {
+function inferOk(record, fallback = true) {
+  if (!record) {
     return fallback;
   }
-  const ok = readFirstBoolean(record2, "ok", "success");
+  const ok = readFirstBoolean(record, "ok", "success");
   if (ok !== null) {
     return ok;
   }
-  const exitCode = readFirstNumber(record2, "exit_code", "exitCode", "code");
+  const exitCode = readFirstNumber(record, "exit_code", "exitCode", "code");
   if (exitCode !== null) {
     return exitCode === 0;
   }
-  if (record2.error !== void 0) {
+  if (record.error !== void 0) {
     return false;
   }
   return fallback;
@@ -2625,27 +2409,27 @@ function countMatches(result) {
   if (Array.isArray(result)) {
     return result.length;
   }
-  const record2 = parseJsonRecord2(result);
-  if (!record2) {
+  const record = parseJsonRecord2(result);
+  if (!record) {
     return null;
   }
   for (const key of ["matches", "results", "files", "items", "entries"]) {
-    const value = record2[key];
+    const value = record[key];
     if (Array.isArray(value)) {
       return value.length;
     }
   }
-  return readFirstNumber(record2, "count", "matchCount", "total");
+  return readFirstNumber(record, "count", "matchCount", "total");
 }
 function summarizeShellToolResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const exitCode = readFirstNumber(record2, "exit_code", "exitCode");
-  const aborted = readFirstBoolean(record2, "aborted") === true;
-  const timedOut = readFirstBoolean(record2, "timed_out", "timedOut") === true;
-  const stdout = readFirstString(record2, "stdout");
-  const stderr = readFirstString(record2, "stderr");
-  const ok = !aborted && !timedOut && (exitCode === null ? inferOk(record2, true) : exitCode === 0);
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const exitCode = readFirstNumber(record, "exit_code", "exitCode");
+  const aborted = readFirstBoolean(record, "aborted") === true;
+  const timedOut = readFirstBoolean(record, "timed_out", "timedOut") === true;
+  const stdout = readFirstString(record, "stdout");
+  const stderr = readFirstString(record, "stderr");
+  const ok = !aborted && !timedOut && (exitCode === null ? inferOk(record, true) : exitCode === 0);
   if (timedOut) {
     return {
       name: "shell_cmd",
@@ -2671,7 +2455,7 @@ function summarizeShellToolResult(result, forcedDurationMs) {
       name: "shell_cmd",
       ok: false,
       durationMs,
-      summary: extractMeaningfulLine(stderr) ?? extractMeaningfulLine(record2?.error) ?? extractMeaningfulLine(stdout) ?? (exitCode === null ? "command failed" : `exit ${exitCode}`),
+      summary: extractMeaningfulLine(stderr) ?? extractMeaningfulLine(record?.error) ?? extractMeaningfulLine(stdout) ?? (exitCode === null ? "command failed" : `exit ${exitCode}`),
       preview: stderr ? previewLines(stderr, 3) : void 0,
       raw: result
     };
@@ -2696,35 +2480,35 @@ function summarizeShellToolResult(result, forcedDurationMs) {
   };
 }
 function summarizeSearchFilesResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
+  const record = parseJsonRecord2(result);
   const count = countMatches(result);
   return {
     name: "search_files",
-    ok: inferOk(record2, true),
-    durationMs: forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0,
+    ok: inferOk(record, true),
+    durationMs: forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0,
     summary: count === null ? "completed" : `${count} match${count === 1 ? "" : "es"}`,
     raw: result
   };
 }
 function summarizeReadFileResult(result, forcedDurationMs, callArgs, toolName = "read_file") {
-  const record2 = parseJsonRecord2(result);
-  const content = typeof result === "string" ? result : readFirstString(record2, "content", "text", "result");
+  const record = parseJsonRecord2(result);
+  const content = typeof result === "string" ? result : readFirstString(record, "content", "text", "result");
   const lineCount = content ? countLines(content) : null;
   return {
     name: toolName,
-    ok: inferOk(record2, true),
-    durationMs: forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0,
+    ok: inferOk(record, true),
+    durationMs: forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0,
     summary: formatRequestedLineSummary(callArgs) ?? (lineCount === null ? "completed" : formatLineCount(lineCount)),
     raw: result
   };
 }
 function summarizePathExistsResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record2, true);
-  const exists = readFirstBoolean(record2, "exists");
-  const path6 = readFirstString(record2, "path", "filePath");
-  const type = readFirstString(record2, "type", "kind");
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const ok = inferOk(record, true);
+  const exists = readFirstBoolean(record, "exists");
+  const path6 = readFirstString(record, "path", "filePath");
+  const type = readFirstString(record, "type", "kind");
   const preview = [
     path6 ? truncateOneLine(`path: ${path6}`, MAX_PREVIEW_LINE_WIDTH) : null,
     type ? `type: ${type}` : null
@@ -2739,44 +2523,44 @@ function summarizePathExistsResult(result, forcedDurationMs) {
   };
 }
 function summarizeWriteFileResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const bytes = readFirstNumber(record2, "bytesWritten", "bytes", "size") ?? (typeof result === "string" ? Buffer.byteLength(result, "utf8") : null);
+  const record = parseJsonRecord2(result);
+  const bytes = readFirstNumber(record, "bytesWritten", "bytes", "size") ?? (typeof result === "string" ? Buffer.byteLength(result, "utf8") : null);
   return {
     name: "write_file",
-    ok: inferOk(record2, true),
-    durationMs: forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0,
+    ok: inferOk(record, true),
+    durationMs: forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0,
     summary: bytes === null ? "written" : `${formatFileSize(bytes)} written`,
     raw: result
   };
 }
 function summarizeListFilesResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const entryCount = countMatches(result) ?? readFirstNumber(record2, "entryCount", "lineCount") ?? (typeof result === "string" ? countLines(result) : null);
+  const record = parseJsonRecord2(result);
+  const entryCount = countMatches(result) ?? readFirstNumber(record, "entryCount", "lineCount") ?? (typeof result === "string" ? countLines(result) : null);
   return {
     name: "list_files",
-    ok: inferOk(record2, true),
-    durationMs: forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0,
+    ok: inferOk(record, true),
+    durationMs: forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0,
     summary: entryCount === null ? "completed" : formatLineCount(entryCount),
     raw: result
   };
 }
 function summarizeCreateDirectoryResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const status = readFirstString(record2, "status", "message");
+  const record = parseJsonRecord2(result);
+  const status = readFirstString(record, "status", "message");
   return {
     name: "create_directory",
-    ok: inferOk(record2, true),
-    durationMs: forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0,
+    ok: inferOk(record, true),
+    durationMs: forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0,
     summary: status ? truncateOneLine(status, MAX_PREVIEW_LINE_WIDTH) : "completed",
     raw: result
   };
 }
 function summarizeApiRequestResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record2, true);
-  const bodySaved = readFirstBoolean(record2, "bodySaved") === true;
-  const bodyFilePath = readFirstString(record2, "bodyFilePath");
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const ok = inferOk(record, true);
+  const bodySaved = readFirstBoolean(record, "bodySaved") === true;
+  const bodyFilePath = readFirstString(record, "bodyFilePath");
   if (ok && bodySaved && bodyFilePath) {
     return {
       name: "api_request",
@@ -2789,8 +2573,8 @@ function summarizeApiRequestResult(result, forcedDurationMs) {
   return summarizeGenericToolResult(result, "api_request", forcedDurationMs);
 }
 function summarizeApiRequestOutputPathFailure(result, forcedDurationMs, callArgs) {
-  const record2 = parseJsonRecord2(result);
-  const errorText = readFirstString(record2, "error", "message", "detail");
+  const record = parseJsonRecord2(result);
+  const errorText = readFirstString(record, "error", "message", "detail");
   const args = parseJsonRecord2(callArgs);
   const outputFilePath = readFirstString(args, "outputFilePath");
   if (!errorText || !outputFilePath) {
@@ -2802,19 +2586,19 @@ function summarizeApiRequestOutputPathFailure(result, forcedDurationMs, callArgs
   return {
     name: "api_request",
     ok: false,
-    durationMs: forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0,
+    durationMs: forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0,
     summary: `cannot save to: ${truncateOneLine(outputFilePath, MAX_PREVIEW_LINE_WIDTH)}`,
     raw: result
   };
 }
 function readDataField(result) {
-  const record2 = parseJsonRecord2(result);
-  return record2?.data;
+  const record = parseJsonRecord2(result);
+  return record?.data;
 }
 function summarizeResolveObjectResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record2, true);
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const ok = inferOk(record, true);
   if (!ok) {
     return summarizeGenericToolResult(result, "resolve_object", forcedDurationMs);
   }
@@ -2834,9 +2618,9 @@ function summarizeResolveObjectResult(result, forcedDurationMs) {
   };
 }
 function summarizeSearchContentResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record2, true);
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const ok = inferOk(record, true);
   if (!ok) {
     return summarizeGenericToolResult(result, "search_content", forcedDurationMs);
   }
@@ -2853,9 +2637,9 @@ function summarizeSearchContentResult(result, forcedDurationMs) {
   };
 }
 function summarizeListContentResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record2, true);
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const ok = inferOk(record, true);
   if (!ok) {
     return summarizeGenericToolResult(result, "list_content", forcedDurationMs);
   }
@@ -2872,9 +2656,9 @@ function summarizeListContentResult(result, forcedDurationMs) {
   };
 }
 function summarizeReadContentResult(result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record2, true);
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const ok = inferOk(record, true);
   if (!ok) {
     return summarizeGenericToolResult(result, "read_content", forcedDurationMs);
   }
@@ -2895,14 +2679,14 @@ function summarizeReadContentResult(result, forcedDurationMs) {
   };
 }
 function summarizeAiwContentMutationResult(toolName, result, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record2, true);
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const ok = inferOk(record, true);
   if (!ok) {
     return summarizeGenericToolResult(result, toolName, forcedDurationMs);
   }
-  const data = isRecord4(record2?.data) ? record2.data : null;
-  const path6 = readFirstString(data, "path") ?? readFirstString(record2, "path");
+  const data = isRecord4(record?.data) ? record.data : null;
+  const path6 = readFirstString(data, "path") ?? readFirstString(record, "path");
   const summary = toolName === "delete_content" ? "deleted" : toolName === "create_content" || readFirstBoolean(data, "created") === true ? "created" : "updated";
   return {
     name: toolName,
@@ -2913,16 +2697,16 @@ function summarizeAiwContentMutationResult(toolName, result, forcedDurationMs) {
   };
 }
 function summarizeGenericToolResult(result, toolName, forcedDurationMs) {
-  const record2 = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record2, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record2, true);
-  const textPreview = typeof result === "string" ? result : readFirstString(record2, "stdout", "stderr", "text", "content", "message", "result", "detail");
+  const record = parseJsonRecord2(result);
+  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
+  const ok = inferOk(record, true);
+  const textPreview = typeof result === "string" ? result : readFirstString(record, "stdout", "stderr", "text", "content", "message", "result", "detail");
   if (!ok) {
     return {
       name: toolName,
       ok: false,
       durationMs,
-      summary: extractMeaningfulLine(record2?.error) ?? extractMeaningfulLine(textPreview) ?? "failed",
+      summary: extractMeaningfulLine(record?.error) ?? extractMeaningfulLine(textPreview) ?? "failed",
       preview: textPreview ? previewLines(textPreview, 3) : void 0,
       raw: result
     };
@@ -2938,7 +2722,7 @@ function summarizeGenericToolResult(result, toolName, forcedDurationMs) {
       raw: result
     };
   }
-  const status = readFirstString(record2, "status", "message");
+  const status = readFirstString(record, "status", "message");
   return {
     name: toolName,
     ok,
@@ -2962,8 +2746,8 @@ function summarizeLoadSkillResult(result, forcedDurationMs) {
     raw: result
   };
 }
-function rawFieldLines(record2) {
-  return Object.entries(record2).map(([key, value]) => {
+function rawFieldLines(record) {
+  return Object.entries(record).map(([key, value]) => {
     const serialized = stringifyCompact(value);
     return serialized ? `  ${key}: ${serialized}` : null;
   }).filter((line) => line !== null);
@@ -3000,9 +2784,9 @@ ${lines.join("\n")}` : "";
   return "";
 }
 function formatRawResultPayload(result) {
-  const record2 = parseJsonRecord2(result);
-  if (record2) {
-    const lines = rawFieldLines(record2);
+  const record = parseJsonRecord2(result);
+  if (record) {
+    const lines = rawFieldLines(record);
     return lines.length > 0 ? `
 ${lines.join("\n")}` : "";
   }
@@ -3013,27 +2797,27 @@ ${lines.join("\n")}` : "";
   return "";
 }
 function summarizeToolCall(toolName, args) {
-  const record2 = parseJsonRecord2(args);
-  if (toolName === "shell_cmd" && record2) {
-    return { name: toolName, summary: summarizeShellToolCall(record2), args: record2 };
+  const record = parseJsonRecord2(args);
+  if (toolName === "shell_cmd" && record) {
+    return { name: toolName, summary: summarizeShellToolCall(record), args: record };
   }
-  if (toolName === "load_skill" && record2) {
-    return { name: toolName, summary: summarizeLoadSkillCall(record2), args: record2 };
+  if (toolName === "load_skill" && record) {
+    return { name: toolName, summary: summarizeLoadSkillCall(record), args: record };
   }
-  if (toolName === "path_exists" && record2) {
-    return { name: toolName, summary: summarizePathExistsCall(record2), args: record2 };
+  if (toolName === "path_exists" && record) {
+    return { name: toolName, summary: summarizePathExistsCall(record), args: record };
   }
-  if (toolName === "search_files" && record2) {
-    return { name: toolName, summary: summarizePathLikeCall(record2, "query", "pattern", "glob", "includePattern"), args: record2 };
+  if (toolName === "search_files" && record) {
+    return { name: toolName, summary: summarizePathLikeCall(record, "query", "pattern", "glob", "includePattern"), args: record };
   }
-  if (toolName === "list_files" && record2) {
-    return { name: toolName, summary: summarizePathLikeCall(record2, "requestedPath", "path", "filePath"), args: record2 };
+  if (toolName === "list_files" && record) {
+    return { name: toolName, summary: summarizePathLikeCall(record, "requestedPath", "path", "filePath"), args: record };
   }
-  if (isReadFileLikeToolName(toolName) && record2) {
-    return { name: toolName, summary: summarizePathLikeCall(record2, "filePath", "path"), args: record2 };
+  if (isReadFileLikeToolName(toolName) && record) {
+    return { name: toolName, summary: summarizePathLikeCall(record, "filePath", "path"), args: record };
   }
-  if ((toolName === "write_file" || toolName === "create_directory") && record2) {
-    return { name: toolName, summary: summarizePathLikeCall(record2, "filePath", "path"), args: record2 };
+  if ((toolName === "write_file" || toolName === "create_directory") && record) {
+    return { name: toolName, summary: summarizePathLikeCall(record, "filePath", "path"), args: record };
   }
   return { name: toolName, summary: summarizeGenericCall(args), args };
 }
@@ -3467,9 +3251,10 @@ function createTurnExecutor(options) {
           const lines = [];
           if (plan.status !== previousPlan?.status) lines.push(PLAN_STATUS_LABELS[plan.status]);
           if (plan.reason && plan.reason !== previousPlan?.reason) lines.push(plan.reason);
+          const reshaped = plan.steps.length !== previousPlan?.steps.length || plan.steps.some((step, index) => step.label !== previousPlan?.steps[index]?.label);
           plan.steps.forEach((step, index) => {
             const previous = previousPlan?.steps[index];
-            if (step.status === previous?.status && step.detail === previous.detail) return;
+            if (!reshaped && step.status === previous?.status && step.detail === previous.detail) return;
             const detail = step.detail ? ` \xB7 ${step.detail}` : "";
             lines.push(`  ${index + 1}. ${step.label} [${STEP_STATUS_LABELS[step.status]}]${detail}`);
           });
