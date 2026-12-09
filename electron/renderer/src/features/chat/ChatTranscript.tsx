@@ -18,6 +18,7 @@
  * - 2026-05-31: Added React transcript feature for Agent CLI messages.
  */
 import { useEffect, useRef, useState } from 'react';
+import { PLAN_STATUS_LABELS, STEP_STATUS_LABELS } from '../../../../../core/turn-plan.js';
 import type { AgentCliDesktopRuntimeMessage, AgentCliDesktopTurnEvent } from '../../types/desktop-api';
 import { formatTime } from '../../utils/format';
 import { groupMessagesForTranscript, messageRoleLabel } from '../../utils/message-utils';
@@ -125,6 +126,24 @@ function renderTurnEvent(
   event: AgentCliDesktopTurnEvent,
   cardKey: string,
 ) {
+  if (event.type === 'plan' && event.plan) {
+    const { plan } = event;
+    return (
+      <section className="aw-message-card aw-turn-plan" aria-label="Execution plan" aria-live="polite" key={cardKey}>
+        <h3>{PLAN_STATUS_LABELS[plan.status]}</h3>
+        {plan.reason ? <p>{plan.reason}</p> : null}
+        <ol>
+          {plan.steps.map((step, index) => (
+            <li key={index}>
+              <span>{step.label}</span> <span className="aw-turn-plan-status">{STEP_STATUS_LABELS[step.status]}</span>
+              {step.detail ? <p>{step.detail}</p> : null}
+            </li>
+          ))}
+        </ol>
+      </section>
+    );
+  }
+
   if (event.type === 'reasoning') {
     return (
       <ToolCard

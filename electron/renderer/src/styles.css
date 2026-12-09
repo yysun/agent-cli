@@ -827,6 +827,25 @@ button:disabled {
   font-weight: 700;
 }
 
+.aw-turn-plan h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+
+.aw-turn-plan ol {
+  margin: 6px 0 0;
+  padding-inline-start: 20px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.aw-turn-plan-status {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  margin-inline-start: 6px;
+}
+
 .aw-message-card p,
 .aw-tool-card p,
 .aw-tool-trace p {

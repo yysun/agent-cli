@@ -21,6 +21,11 @@ import type { AgentCliDesktopTurnEvent } from '../../types/desktop-api';
 import { formatToolCallTitle, formatToolResultTitle } from '../../utils/tool-title-format.js';
 
 export function appendTurnEvent(events: AgentCliDesktopTurnEvent[], event: AgentCliDesktopTurnEvent): AgentCliDesktopTurnEvent[] {
+  if (event.type === 'plan') {
+    const index = events.findIndex((item) => item.type === 'plan');
+    if (index >= 0) return events.map((item, itemIndex) => itemIndex === index ? event : item);
+  }
+
   const lastEvent = events.at(-1);
   if (lastEvent?.type === 'reasoning' && event.type === 'reasoning') {
     return [
@@ -145,6 +150,7 @@ function isErrorBody(body: string): boolean {
 }
 
 function eventFallbackKey(event: AgentCliDesktopTurnEvent, index: number): string {
+  if (event.type === 'plan') return 'turn-plan';
   return `event:${event.createdAt}:${index}:${event.type}`;
 }
 

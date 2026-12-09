@@ -12,6 +12,8 @@
  * - 2026-05-31: Added optional workspace world summary metadata to workspace responses.
  * - 2026-05-31: Added renderer-local desktop API types for IPC-backed features.
  */
+import type { TurnPlanSnapshot } from '../../../../core/turn-plan.js';
+
 export type AgentCliDesktopAppInfo = {
   name: string;
   version: string;
@@ -70,11 +72,12 @@ export type AgentCliDesktopCancellation =
   };
 
 export type AgentCliDesktopTurnEvent = {
-  type: 'reasoning' | 'warning' | 'error' | 'model_response' | 'tool_call' | 'tool_result';
+  type: 'reasoning' | 'warning' | 'error' | 'model_response' | 'tool_call' | 'tool_result' | 'plan';
   text?: string;
   toolCall?: Record<string, unknown>;
   toolResult?: Record<string, unknown>;
   modelResponse?: Record<string, unknown>;
+  plan?: TurnPlanSnapshot;
   createdAt: string;
 };
 

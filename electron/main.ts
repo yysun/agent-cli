@@ -59,6 +59,7 @@ import { HumanInputSessionManager } from './human-input-session.js';
 import { ToolApprovalSessionManager } from './tool-approval-session.js';
 import { serializeElectronTurnOutcome } from './turn-outcome.js';
 import { assertCompletedChatTurn, resolveRuntimeSelection, runChatTurn, selectPersistableMessages } from '../core/agent-runtime.js';
+import type { TurnPlanSnapshot } from '../core/turn-plan.js';
 import { WORKSPACE_ROOT } from '../core/paths.js';
 import { prepareWorkspaceEnvironment } from '../core/workspace-environment.js';
 import { ensureWorkspaceWorld } from '../core/workspace-store.js';
@@ -142,11 +143,12 @@ type WorkspaceMetadata = {
 };
 
 type TurnEvent = {
-  type: 'reasoning' | 'warning' | 'error' | 'model_response' | 'tool_call' | 'tool_result';
+  type: 'reasoning' | 'warning' | 'error' | 'model_response' | 'tool_call' | 'tool_result' | 'plan';
   text?: string;
   toolCall?: Record<string, unknown>;
   toolResult?: Record<string, unknown>;
   modelResponse?: Record<string, unknown>;
+  plan?: TurnPlanSnapshot;
   createdAt: string;
 };
 
@@ -453,6 +455,7 @@ async function executeRuntimeTurn(params: {
     skillInventory,
     runtimeSkillRoots,
     agentConfig,
+    onPlanUpdate: (plan) => recordTurnEvent({ type: 'plan', plan }),
     onStreamChunk: (chunk) => {
       streamChunks.push({ ...chunk });
       const reasoningText = [

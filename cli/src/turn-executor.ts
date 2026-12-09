@@ -30,6 +30,8 @@ import {
   persistStreamTraceEvents,
 } from '../../core/chat-store.js';
 import { assertCompletedChatTurn, runChatTurn, selectPersistableMessages } from '../../core/agent-runtime.js';
+import { PLAN_STATUS_LABELS, STEP_STATUS_LABELS } from '../../core/turn-plan.js';
+import type { TurnPlanSnapshot } from '../../core/turn-plan.js';
 import {
   collectHumanInputAnswer,
   type HumanInputPrompt,
@@ -196,6 +198,7 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
     const displayedVerboseToolCallIds = new Set<string>();
     let lastStreamType: string | null = null;
     let heldAssistantText = '';
+    let previousPlan: TurnPlanSnapshot | undefined;
     const pendingDisplay = createPendingDisplay(options.io.stdout);
     const verboseDisplay = createVerboseDisplay({
       stdout: options.io.stdout,
@@ -297,6 +300,20 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
         stream: !options.streamOff,
         approvalGate: effectiveApprovalGate,
         abortSignal,
+        onPlanUpdate: (plan) => {
+          pendingDisplay.clear();
+          const lines: string[] = [];
+          if (plan.status !== previousPlan?.status) lines.push(PLAN_STATUS_LABELS[plan.status]);
+          if (plan.reason && plan.reason !== previousPlan?.reason) lines.push(plan.reason);
+          plan.steps.forEach((step, index) => {
+            const previous = previousPlan?.steps[index];
+            if (step.status === previous?.status && step.detail === previous.detail) return;
+            const detail = step.detail ? ` · ${step.detail}` : '';
+            lines.push(`  ${index + 1}. ${step.label} [${STEP_STATUS_LABELS[step.status]}]${detail}`);
+          });
+          if (lines.length) stderr.write(`${lines.join('\n')}\n`);
+          previousPlan = plan;
+        },
         onStreamChunk: options.streamOff
           ? undefined
           : async (chunk) => {

@@ -57,6 +57,8 @@ import type {
 
 import { buildSkillInventoryMessage, isGlobalSkillLoadingEnabled } from './agent-files.js';
 import { GLOBAL_SKILLS_ROOTS, SKILLS_ROOT, WORKSPACE_ROOT } from './paths.js';
+import { describeToolFailureArtifact, PLAN_TOOL_NAME, TurnPlan } from './turn-plan.js';
+import type { TurnPlanSnapshot } from './turn-plan.js';
 
 type RuntimeAgentConfig = {
   provider?: LLMProviderName;
@@ -148,6 +150,7 @@ type RunChatTurnParams = {
   }) => void;
   onToolCall?: (toolCall: { id: string; name: string; arguments?: string }) => void;
   onToolResult?: (toolResult: { id: string; name: string; result: unknown; arguments?: string; durationMs?: number }) => void;
+  onPlanUpdate?: (plan: TurnPlanSnapshot) => void;
   handleToolCall?: RuntimeToolCallHandler;
   historyMessageLimit?: number;
   builtInSystemPrompt: string;
@@ -386,6 +389,11 @@ function buildBaseSystemMessages(builtInSystemPrompt, workspaceSystemPrompt, ski
 
 const RUNTIME_CONTROL_TOOL_NAMES = new Set(['final_answer', 'need_user_input', 'blocked']);
 const RUNTIME_HUMAN_INPUT_TOOL_NAME = 'ask_user_input';
+
+function isSubstantiveTool(name: string): boolean {
+  return name !== PLAN_TOOL_NAME && name !== 'load_skill'
+    && name !== RUNTIME_HUMAN_INPUT_TOOL_NAME && !RUNTIME_CONTROL_TOOL_NAMES.has(name);
+}
 const REJECTED_TEXT_RESPONSE_PREFIX = 'Assistant response did not complete the task with required evidence:';
 
 /**
@@ -615,6 +623,25 @@ function selectNewRuntimeMessages(runtimeMessages, inputMessageCount) {
     .filter((message) => message?.role !== 'system');
 }
 
+function withoutPlanMessages<T extends LLMChatMessage>(messages: T[]): T[] {
+  const planCallIds = new Set<string>();
+  const projected: T[] = [];
+
+  for (const message of messages) {
+    if (message?.role === 'assistant' && message.tool_calls?.some((call) => call.function?.name === PLAN_TOOL_NAME)) {
+      const toolCalls = message.tool_calls.filter((call) => {
+        if (call.function?.name !== PLAN_TOOL_NAME) return true;
+        planCallIds.add(call.id);
+        return false;
+      });
+      if (toolCalls.length) projected.push({ ...message, tool_calls: toolCalls });
+    } else if (message?.role !== 'tool' || !planCallIds.has(message.tool_call_id ?? '')) {
+      projected.push(message);
+    }
+  }
+  return projected;
+}
+
 /**
  * @param {any[]} messages
  * @param {{
@@ -675,6 +702,7 @@ export async function runChatTurn({
   onModelResponse,
   onToolCall,
   onToolResult,
+  onPlanUpdate,
   handleToolCall,
   historyMessageLimit,
   builtInSystemPrompt,
@@ -710,11 +738,14 @@ export async function runChatTurn({
     workspaceSystemPrompt ?? projectSystemPrompt,
     skillInventory,
   );
+  const plan = onPlanUpdate ? new TurnPlan(onPlanUpdate) : undefined;
 
   try {
     const persistedMessages = [...chat.messages, pendingUserMessage];
+    const publicMessages = () => plan ? withoutPlanMessages(persistedMessages) : persistedMessages;
     const toolStartTimes = new Map();
     const emittedToolCallIds = new Set();
+    let previousBatch = new Set<string>();
     let finalText = '';
     let streamedAssistantText = '';
     let fallbackRejectedText = '';
@@ -732,8 +763,32 @@ export async function runChatTurn({
       ...(typeof runtimeAgentConfig.maxTokens === 'number' ? { maxTokens: runtimeAgentConfig.maxTokens } : {}),
       ...(typeof runtimeAgentConfig.maxToolTurns === 'number' ? { maxConsecutiveToolTurns: runtimeAgentConfig.maxToolTurns } : {}),
       ...(runtimeAgentConfig.webSearch !== undefined ? { webSearch: runtimeAgentConfig.webSearch } : {}),
+      ...(plan ? {
+        extraTools: [plan.tool()],
+        onCompletedModelBoundary: ({ requestMessages, response }) => {
+          if (plan.exists && previousBatch.size) {
+            // Runtime preflight failures arrive as settled results, even when
+            // complete() never invokes the executor for the rejected batch.
+            for (let index = requestMessages.length - 1; index >= 0; index--) {
+              const message = requestMessages[index];
+              if (message.role === 'assistant' || message.role === 'user') break;
+              if (message.role !== 'tool' || !previousBatch.has(message.tool_call_id ?? '')) continue;
+              const failure = describeToolFailureArtifact(message.content);
+              if (failure) plan.noteFailure(failure);
+            }
+          }
+
+          const calls = response.toolCalls ?? [];
+          previousBatch = new Set(calls.filter((call) => isSubstantiveTool(call.function.name)).map((call) => call.id));
+          if (response.stopKind !== 'length' && calls.length > 1
+            && (plan.exists || calls.some((call) => call.function.name === PLAN_TOOL_NAME))
+            && calls.some((call) => call.function.name === RUNTIME_HUMAN_INPUT_TOOL_NAME)) {
+            throw new Error('Ask for clarification in a separate tool call.');
+          }
+        },
+      } : {}),
       onToolApproval: async ({ toolCall, toolName, parsedArguments }) => {
-        if (executionContext.toolPermission !== 'ask') {
+        if ((plan && toolName === PLAN_TOOL_NAME) || executionContext.toolPermission !== 'ask') {
           return { decision: 'approve' };
         }
         if (typeof approvalGate?.requestApproval !== 'function') {
@@ -749,9 +804,10 @@ export async function runChatTurn({
           arguments: parsedArguments,
         });
       },
-      ...(typeof handleToolCall === 'function'
+      ...(plan || typeof handleToolCall === 'function'
         ? {
           onToolCall: async ({ toolCall, toolName, parsedArguments, context, executeDefault }) => {
+            if (plan && toolName === PLAN_TOOL_NAME) return { handled: false };
             if (typeof onToolCall === 'function' && !emittedToolCallIds.has(toolCall.id)) {
               emittedToolCallIds.add(toolCall.id);
               toolStartTimes.set(toolCall.id, Date.now());
@@ -761,7 +817,7 @@ export async function runChatTurn({
                 arguments: toolCall.function?.arguments,
               });
             }
-            const handlerResult = await handleToolCall({
+            const handlerResult = await handleToolCall?.({
               toolCall,
               toolName,
               arguments: toolCall.function?.arguments,
@@ -769,6 +825,11 @@ export async function runChatTurn({
               context,
               executeDefault,
             });
+            if (plan && isSubstantiveTool(toolName)) {
+              const result = handlerResult?.handled ? handlerResult.result : await executeDefault();
+              plan.observeTool(toolName, result);
+              return { handled: true, result };
+            }
             return handlerResult?.handled
               ? { handled: true, result: handlerResult.result }
               : { handled: false };
@@ -801,6 +862,7 @@ export async function runChatTurn({
           });
         }
 
+        if (toolName === RUNTIME_HUMAN_INPUT_TOOL_NAME) plan?.waitForInput(true);
         const handlerResult = await handleToolCall({
           toolCall,
           toolName,
@@ -844,6 +906,7 @@ export async function runChatTurn({
             return false;
           }
 
+          plan?.waitForInput(false);
           const toolMessage = createAskUserInputResult(pendingHumanInput, outcome);
           toolMessages.push(toolMessage);
 
@@ -893,6 +956,7 @@ export async function runChatTurn({
       }
 
       completionOptions.messages = [...resumeMessages, ...toolMessages];
+      previousBatch.clear();
       pendingToolCalls = [];
       return true;
     };
@@ -927,10 +991,11 @@ export async function runChatTurn({
           failureError = `LLM turn failed with status ${completionResult.status}.`;
         }
 
-        const runtimeMessages = selectNewRuntimeMessages(
+        const newMessages = selectNewRuntimeMessages(
           completionResult.messages ?? [],
           completionOptions.messages.length,
         );
+        const runtimeMessages = plan ? withoutPlanMessages(newMessages) : newMessages;
         emitCompletedToolEvents(runtimeMessages, { onToolCall, onToolResult });
         for (const message of runtimeMessages) {
           for (const toolCall of message?.role === 'assistant' ? message.tool_calls ?? [] : []) {
@@ -983,6 +1048,7 @@ export async function runChatTurn({
               }
               break;
             case 'tool_start':
+              if (plan && event.toolCall.function.name === PLAN_TOOL_NAME) break;
               toolStartTimes.set(event.toolCall.id, Date.now());
               if (typeof onToolCall === 'function' && !emittedToolCallIds.has(event.toolCall.id)) {
                 emittedToolCallIds.add(event.toolCall.id);
@@ -997,6 +1063,7 @@ export async function runChatTurn({
             case 'tool_error': {
               const resultValue = event.type === 'tool_result' ? event.result : { error: event.error };
               const toolName = event.toolCall.function?.name ?? 'unknown_tool';
+              if (plan && toolName === PLAN_TOOL_NAME) break;
               const startedAt = toolStartTimes.get(event.toolCall.id);
               if (typeof onToolResult === 'function') {
                 onToolResult({
@@ -1103,11 +1170,14 @@ export async function runChatTurn({
     }
 
     if (turnCancellation) {
+      plan?.settle('stopped', turnCancellation.kind === 'tool_approval'
+        ? 'Tool approval did not go through.'
+        : 'The requested input was not supplied.');
       return {
         status: 'cancelled',
         cancellation: turnCancellation,
         assistantText: '',
-        messages: persistedMessages,
+        messages: publicMessages(),
       };
     }
 
@@ -1116,7 +1186,7 @@ export async function runChatTurn({
         status: 'tool_calls',
         toolCalls: pendingToolCalls,
         assistantText: finalText.trim(),
-        messages: persistedMessages,
+        messages: publicMessages(),
       };
     }
 
@@ -1124,12 +1194,14 @@ export async function runChatTurn({
       throw new Error('LLM turn ended without a final text response.');
     }
 
+    plan?.settle('completed');
     return {
       status: 'completed',
       assistantText: finalText.trim(),
-      messages: persistedMessages,
+      messages: publicMessages(),
     };
   } finally {
+    plan?.settle(abortSignal?.aborted ? 'stopped' : 'unfinished');
     await runtime.dispose();
   }
 }

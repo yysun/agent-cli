@@ -211,7 +211,7 @@ export function useDesktopWorkspace() {
     }
   }, [applyWorkspaceMetadata, desktopApi]);
 
-  const loadMessages = useCallback(async (chatId: string) => {
+  const loadMessages = useCallback(async (chatId: string, keepPlan = false) => {
     if (!desktopApi) {
       return;
     }
@@ -220,7 +220,7 @@ export function useDesktopWorkspace() {
     setWorkspaceRoot(response.workspaceRoot || '');
     setCurrentChatId(response.chat?.id || chatId || '');
     setMessages(response.messages || []);
-    setTurnEvents([]);
+    setTurnEvents((events) => keepPlan ? events.filter((event) => event.type === 'plan') : []);
     clearEdit();
   }, [clearEdit, desktopApi]);
 
@@ -361,7 +361,7 @@ export function useDesktopWorkspace() {
       await refreshChats();
       const outcome = resolveRendererTurnOutcome(response, wasEditing);
       if (outcome.reloadTranscript && response.chatId) {
-        await loadMessages(response.chatId);
+        await loadMessages(response.chatId, true);
       }
       log('info', outcome.message);
     }).catch(async (error) => {
@@ -371,7 +371,7 @@ export function useDesktopWorkspace() {
       setPendingHumanInputRequest(null);
       setPendingToolApprovalRequest(null);
       if (currentChatId) {
-        await loadMessages(currentChatId).catch(() => undefined);
+        await loadMessages(currentChatId, true).catch(() => undefined);
       }
       await refreshChats().catch(() => undefined);
     });
