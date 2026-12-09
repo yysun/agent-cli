@@ -196,6 +196,9 @@ describe('agent-files', () => {
     expect(DEFAULT_SYSTEM_PROMPT).toContain('A reply without a tool call ends your turn and is shown to the user exactly as you write it');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('keep one step in_progress, and mark steps completed as you finish them');
     expect(DEFAULT_SYSTEM_PROMPT).not.toContain('final_answer');
+    // Naming a tool the run may not offer invites calls to it (gemma4:e4b: 3/4 with the mention, 0/4 without).
+    expect(DEFAULT_SYSTEM_PROMPT).not.toContain('ask_user_input');
+    expect(DEFAULT_SYSTEM_PROMPT).toContain('For `shell_cmd`, pass the program alone as `command`');
     expect(DEFAULT_SYSTEM_PROMPT).toContain('Do not reveal secret values by default');
   });
 

@@ -133,6 +133,23 @@ runs have no TTY and so no `ask_user_input`; the guard itself is covered by a un
       REQ, plan and test spec; rebuild `bin/agent-cli.js` and Electron.
 - [x] `npm run check`, `npm run build`, `npm run electron:build`, unit and scripted e2e.
 
+### 5b. Prompt fixes from live evidence (2026-12-09)
+
+Live gemma4:e4b runs showed two prompt regressions; both fixes were measured in scratch builds first.
+
+- Removed "Keep `ask_user_input` calls in their own responses." (added by b50c450): without a
+  terminal the tool is not offered, yet gemma called it in 3/4 "Plan a trip." turns with the
+  mention and 0/4 without. The mixed-batch guard still fails such a batch when the tool is offered.
+- Added "For `shell_cmd`, pass the program alone as `command` and each argument as a separate item
+  in `parameters`.": the multi-step check passed 3/8 on the new build versus 8/8 before the story;
+  failing runs sent the whole command line as `command` (ENOENT). The old `update_plan` description
+  carried that guidance; llm-runtime's own workspace hint never reaches `complete()` runs because
+  `injectToolGuidance` keeps only the loop contract when it is present (pre-existing; reported to
+  the user as a follow-up, not changed here). With the line: 5/5.
+- [x] `core/agent-files.ts` prompt and `tests/unit/agent-files.test.js`.
+- [x] llm-runtime review nits: `generate()` contract test, no-control-tools mutation recovery text,
+      wiki and header notes.
+
 ### 6. Live
 
 - [ ] Run `.docs/tests/test-plain-final-reply.md`.
