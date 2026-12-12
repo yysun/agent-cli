@@ -10,12 +10,12 @@ source_paths:
   - "server/src/relay-server-cli.ts"
   - ".docs/done/2026/05/11/remote-control-relay.md"
   - ".docs/done/2026/05/13/pure-relay-slash-commands.md"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Local-First Remote Supervision
 
-> Stale: remote browser supervision was removed with the relay and web app. The current local-first boundary is CLI plus Electron on the local machine.
+> Stale: remote browser supervision was removed with the relay and web app. The CLI runs locally.
 
 Remote mode exists so a browser can watch and guide a local CLI session. It does not move the real work into the relay server.
 

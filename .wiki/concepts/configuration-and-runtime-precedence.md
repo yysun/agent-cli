@@ -10,7 +10,7 @@ source_paths:
   - "core/agent-config.ts"
   - "core/agent-runtime.ts"
   - "core/workspace-environment.ts"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Configuration And Runtime Precedence
@@ -31,14 +31,13 @@ The workspace root is selected first:
 The effective runtime config is:
 
 1. allowlisted `AGENT_CLI_*` defaults from `.env`
-2. programmatic options passed by Electron or tests
-3. CLI runtime flags
+2. CLI runtime flags
 
 `core/agent-config.ts` normalizes aliases and validates values such as temperature, max tokens, tool permission, reasoning effort, history count, stream flags, and web search. CLI flags override `.env`.
 
 ## What `.env` Can Set
 
-`core/workspace-environment.ts` allowlists provider credentials, runtime defaults, and optional workspace selection. It also creates a cwd `.env.example` when neither `.env` nor `.env.example` exists.
+`core/workspace-environment.ts` allowlists provider credentials and runtime defaults. It also creates a workspace `.env.example` when neither `.env` nor `.env.example` exists.
 
 Allowed runtime defaults include:
 

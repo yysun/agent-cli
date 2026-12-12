@@ -17,7 +17,6 @@
  * - 2026-07-28: Migrated approval and human-input cancellation to `llm-runtime` 0.7.0.
  * - 2026-07-27: Added `selectPersistableMessages` so a rejected turn can be saved without orphaned tool calls.
  * - 2026-06-10: Added a shared host guard so unresolved tool-call results cannot be persisted as completed turns.
- * - 2026-06-04: Allowed hosts to pass filtered runtime skill roots so prompt inventory and `load_skill` stay aligned.
  * - 2026-05-27: Tightened JSDoc boundary types so editor check-js sees runtime options and callbacks correctly.
  * - 2026-05-28: Updated for `llm-runtime` 0.6.3 runtime-owned tool permissions and `answer_delta` events.
  * - 2026-05-27: Preserved plain-text final responses when the runtime rejects only the missing control-tool wrapper without persisting rejected retry drafts.
@@ -163,7 +162,6 @@ type RunChatTurnParams = {
   workspaceSystemPrompt?: string;
   projectSystemPrompt?: string;
   skillInventory: Array<{ skillId: string; description?: string }>;
-  runtimeSkillRoots?: string[];
   agentConfig?: RuntimeAgentConfig;
   approvalGate?: {
     requestApproval?: (
@@ -715,7 +713,6 @@ export async function runChatTurn({
   workspaceSystemPrompt,
   projectSystemPrompt,
   skillInventory,
-  runtimeSkillRoots,
   approvalGate,
   agentConfig,
   abortSignal,
@@ -729,7 +726,7 @@ export async function runChatTurn({
   });
   const runtime = createRuntime({
     providers: runtimeSettings.providers,
-    skillRoots: runtimeSkillRoots ?? buildRuntimeSkillRoots(),
+    skillRoots: buildRuntimeSkillRoots(),
     ...(Object.keys(environmentDefaults).length > 0 ? { defaults: environmentDefaults } : {}),
   });
 

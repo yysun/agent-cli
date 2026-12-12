@@ -8,16 +8,16 @@ source_paths:
   - ".env.example"
   - "core/agent-config.ts"
   - "core/workspace-environment.ts"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Runtime Config Loading And Normalization
 
-`core/agent-config.ts` turns raw runtime settings into one clean object the CLI and Electron can pass to the model runtime.
+`core/agent-config.ts` turns raw runtime settings into one clean object the CLI can pass to the model runtime.
 
 ## What It Loads
 
-Runtime defaults come from `AGENT_CLI_*` environment variables, usually populated from invocation cwd `.env` by `core/workspace-environment.ts`. CLI flags and programmatic options can override those defaults.
+Runtime defaults come from `AGENT_CLI_*` environment variables, usually populated from the selected workspace’s `.env` by `core/workspace-environment.ts`. CLI flags and programmatic options can override those defaults.
 
 There is no current `runtime.json`, selected-agent metadata, or selected-agent runtime override file.
 

@@ -3,7 +3,7 @@
  * Workspace Environment Unit Tests
  *
  * Purpose:
- * - Validate workspace-local `.env` loading and Electron workspace-switch refresh behavior.
+ * - Validate workspace-local `.env` loading and refresh behavior when switching workspaces.
  *
  * Recent changes:
  * - 2026-06-03: Covered refresh behavior for workspace-managed `.env` values.

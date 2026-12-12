@@ -9,7 +9,7 @@ source_paths:
   - "core/chat-store.ts"
   - "README.md"
   - ".docs/done/2026/05/26/global-skills-env.md"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Chat Store
@@ -46,9 +46,6 @@ The store also normalizes timestamps so chat ordering remains stable when messag
 
 - `cli/src/agent-cli.ts` loads, creates, lists, and selects chats for interactive commands.
 - `cli/src/turn-executor.ts` persists completed turns and trace events.
-- `electron/main.ts` uses the same helpers for workspace chat IPC.
-
-That shared store is what keeps one-shot CLI turns, interactive CLI commands, and the Electron shell on one chat model.
 
 ## What It Does Not Own
 

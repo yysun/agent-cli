@@ -943,7 +943,6 @@ async function runChatTurn({
   workspaceSystemPrompt,
   projectSystemPrompt,
   skillInventory,
-  runtimeSkillRoots,
   approvalGate,
   agentConfig,
   abortSignal
@@ -957,7 +956,7 @@ async function runChatTurn({
   });
   const runtime = createRuntime({
     providers: runtimeSettings.providers,
-    skillRoots: runtimeSkillRoots ?? buildRuntimeSkillRoots(),
+    skillRoots: buildRuntimeSkillRoots(),
     ...Object.keys(environmentDefaults).length > 0 ? { defaults: environmentDefaults } : {}
   });
   const pendingUserMessage = {

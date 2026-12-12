@@ -12,7 +12,9 @@ source_paths:
   - "tests/unit/agent-runtime.test.js"
   - "tests/unit/chat-store.test.js"
   - "tests/e2e/agent-cli.e2e.test.js"
-updated_at: "2026-05-26"
+  - "tests/e2e/live-turn-progress.e2e.test.js"
+  - "tests/e2e/plain-final-reply.e2e.test.js"
+updated_at: "2026-12-12"
 ---
 
 # Testing Strategy
@@ -40,7 +42,9 @@ The repo checks the kept product surfaces: CLI, core runtime/config/storage, ski
 
 ## E2E Coverage
 
-`tests/e2e/agent-cli.e2e.test.js` is the live-provider path. It needs usable provider credentials, so failures can be environmental rather than code regressions.
+`live-turn-progress.e2e.test.js` and `plain-final-reply.e2e.test.js` run the built CLI against a local scripted provider. They check stderr progress, stdout replies, and persisted history without live model calls.
+
+`agent-cli.e2e.test.js` uses a live provider and requires `GOOGLE_API_KEY`.
 
 ## Removed Coverage
 

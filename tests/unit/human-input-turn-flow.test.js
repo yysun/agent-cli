@@ -6,16 +6,14 @@
  * - Cover the `ask_user_input` request/answer/resume/persist path deterministically.
  *
  * Key features:
- * - Drives `runChatTurn` through the real `HumanInputSessionManager` and a fake renderer,
- *   which is the composition the Electron main process wires up.
+ * - Drives `runChatTurn` through the CLI input parser and a scripted terminal.
  * - Covers the rejected-turn path so a discarded transcript cannot regress.
  *
  * Recent changes:
- * - 2026-07-28: Migrated the deterministic Electron composition to canonical 0.7
- *   answered and cancelled outcomes.
  * - 2026-07-27: Added deterministic coverage replacing reliance on live model behavior.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { collectHumanInputAnswer, parseHumanInputRequest } from '../../cli/src/human-input-ui.js';
 
 const createRuntime = vi.fn();
 const complete = vi.fn();
@@ -37,15 +35,19 @@ function eventStream(events) {
   })();
 }
 
-function createFakeRenderer() {
+function scriptedInput(answer) {
+  const question = vi.fn(async () => answer);
+  const write = vi.fn();
   return {
-    sent: [],
-    destroyed: false,
-    isDestroyed() {
-      return this.destroyed;
-    },
-    send(channel, request) {
-      this.sent.push({ channel, request });
+    question,
+    write,
+    handleToolCall: async ({ toolCall, toolName, arguments: toolArguments }) => {
+      const request = parseHumanInputRequest(toolName, toolArguments, toolCall.id);
+      if (!request) {
+        return { handled: false };
+      }
+      const result = await collectHumanInputAnswer(request, { question }, { write });
+      return { handled: true, result };
     },
   };
 }
@@ -90,7 +92,7 @@ afterEach(() => {
 });
 
 describe('ask_user_input turn flow', () => {
-  it('sends the request to the renderer, resumes on the answer, and keeps the final assistant text', async () => {
+  it('prompts in the terminal, resumes on the answer, and keeps the final assistant text', async () => {
     // First pass returns the host-owned call; second pass completes the turn.
     streamComplete
       .mockImplementationOnce(() => eventStream([
@@ -98,54 +100,24 @@ describe('ask_user_input turn flow', () => {
         { type: 'tool_calls', iteration: 1, result: { status: 'tool_calls', toolCalls: [askUserInputCall], messages: [] } },
       ]))
       .mockImplementationOnce(() => eventStream([
-        { type: 'completed', iteration: 2, result: { status: 'completed', output: 'Electron input e2e complete.', messages: [] } },
+        { type: 'completed', iteration: 2, result: { status: 'completed', output: 'Selected Alpha.', messages: [] } },
       ]));
 
     const { runChatTurn } = await import('../../core/agent-runtime.js');
-    const { HumanInputSessionManager } = await import('../../electron/human-input-session.js');
-    const { parseHumanInputRequest } = await import('../../cli/src/human-input-ui.js');
-
-    const renderer = createFakeRenderer();
-    const sessions = new HumanInputSessionManager({
-      requestChannel: 'humanInput:request',
-      timeoutMs: 5000,
-    });
-
-    const turn = runChatTurn({
+    const input = scriptedInput('1');
+    const result = await runChatTurn({
       chat: { id: 'chat-1', messages: [] },
-      userMessage: 'Run ELECTRON_INPUT_E2E now.',
+      userMessage: 'Choose a route.',
       builtInSystemPrompt: 'System prompt',
       skillInventory: [],
       agentConfig: { provider: 'openai', model: 'gpt-5' },
-      handleToolCall: async ({ toolCall, toolName, arguments: toolArguments }) => {
-        const request = parseHumanInputRequest(toolName, toolArguments, toolCall.id);
-        if (!request) {
-          return { handled: false };
-        }
-
-        const answer = await sessions.requestInput(renderer, request);
-        const { requestId: _requestId, ...outcome } = answer;
-        return { handled: true, result: outcome };
-      },
+      handleToolCall: input.handleToolCall,
     });
 
-    // The renderer receives the prompt, exactly as Electron's IPC would deliver it.
-    await vi.waitFor(() => {
-      expect(renderer.sent).toHaveLength(1);
-    });
-    expect(renderer.sent[0].channel).toBe('humanInput:request');
-    expect(renderer.sent[0].request.questions[0].question).toBe('Choose the route.');
-
-    expect(sessions.resolveAnswer({
-      status: 'answered',
-      requestId: renderer.sent[0].request.requestId,
-      answers: { route: 'alpha' },
-    })).toEqual({ ok: true });
-
-    const result = await turn;
-
+    expect(input.write).toHaveBeenCalledWith(expect.stringContaining('Choose the route.'));
+    expect(input.question).toHaveBeenCalledTimes(1);
     expect(result.status).toBe('completed');
-    expect(result.assistantText).toBe('Electron input e2e complete.');
+    expect(result.assistantText).toBe('Selected Alpha.');
     expect(result.messages).toContainEqual(expect.objectContaining({
       role: 'tool',
       tool_call_id: 'ask-1',
@@ -153,56 +125,30 @@ describe('ask_user_input turn flow', () => {
     }));
     expect(result.messages).toContainEqual(expect.objectContaining({
       role: 'assistant',
-      content: 'Electron input e2e complete.',
+      content: 'Selected Alpha.',
     }));
   });
 
-  it('cancels dismissed Electron input without a tool result or model retry', async () => {
+  it('cancels dismissed terminal input without a tool result or model retry', async () => {
     streamComplete.mockImplementation(() => eventStream([
       { type: 'assistant_message', message: { role: 'assistant', content: '', tool_calls: [askUserInputCall] } },
       { type: 'tool_calls', iteration: 1, result: { status: 'tool_calls', toolCalls: [askUserInputCall], messages: [] } },
     ]));
 
     const { runChatTurn, selectPersistableMessages } = await import('../../core/agent-runtime.js');
-    const { HumanInputSessionManager } = await import('../../electron/human-input-session.js');
-    const { parseHumanInputRequest } = await import('../../cli/src/human-input-ui.js');
-    const { serializeElectronTurnOutcome } = await import('../../electron/turn-outcome.js');
-
-    const renderer = createFakeRenderer();
-    const sessions = new HumanInputSessionManager({
-      requestChannel: 'humanInput:request',
-      timeoutMs: 5000,
-    });
-    const turn = runChatTurn({
+    const input = scriptedInput(':exit');
+    const result = await runChatTurn({
       chat: { id: 'chat-1', messages: [] },
-      userMessage: 'Run ELECTRON_INPUT_E2E now.',
+      userMessage: 'Choose a route.',
       builtInSystemPrompt: 'System prompt',
       skillInventory: [],
       agentConfig: { provider: 'openai', model: 'gpt-5' },
-      handleToolCall: async ({ toolCall, toolName, arguments: toolArguments }) => {
-        const request = parseHumanInputRequest(toolName, toolArguments, toolCall.id);
-        if (!request) {
-          return { handled: false };
-        }
-
-        const answer = await sessions.requestInput(renderer, request);
-        const { requestId: _requestId, ...outcome } = answer;
-        return { handled: true, result: outcome };
-      },
+      handleToolCall: input.handleToolCall,
     });
 
-    await vi.waitFor(() => {
-      expect(renderer.sent).toHaveLength(1);
-    });
-    expect(sessions.resolveAnswer({
-      status: 'cancelled',
-      requestId: renderer.sent[0].request.requestId,
-      reason: 'dismissed',
-      message: 'User closed the prompt.',
-    })).toEqual({ ok: true });
-
-    const result = await turn;
-    expect(serializeElectronTurnOutcome(result)).toEqual({
+    expect(input.write).toHaveBeenCalledWith(expect.stringContaining('Choose the route.'));
+    expect(input.question).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
       status: 'cancelled',
       assistantText: '',
       cancellation: {
@@ -210,7 +156,7 @@ describe('ask_user_input turn flow', () => {
         reason: 'dismissed',
         toolCallId: 'ask-1',
         toolName: 'ask_user_input',
-        message: 'User closed the prompt.',
+        message: 'User cancelled input.',
       },
     });
     expect(streamComplete).toHaveBeenCalledTimes(1);
@@ -219,7 +165,7 @@ describe('ask_user_input turn flow', () => {
     const persistable = selectPersistableMessages(result.messages);
     expect(persistable).toContainEqual(expect.objectContaining({
       role: 'user',
-      content: 'Run ELECTRON_INPUT_E2E now.',
+      content: 'Choose a route.',
     }));
     expect(persistable.some((message) => message.role === 'tool')).toBe(false);
     expect(persistable.some((message) => Array.isArray(message.tool_calls))).toBe(false);
@@ -258,8 +204,7 @@ describe('ask_user_input turn flow', () => {
     expect(orphaned).toHaveLength(0);
   });
 
-  it('rejects malformed requests before either host renders a prompt', async () => {
-    const { parseHumanInputRequest } = await import('../../cli/src/human-input-ui.js');
+  it('rejects malformed requests before prompting in the terminal', async () => {
     const validOption = { id: 'a', label: 'A' };
     const secondOption = { id: 'b', label: 'B' };
     const validQuestion = {
@@ -294,28 +239,21 @@ describe('ask_user_input turn flow', () => {
     ]));
 
     const { runChatTurn } = await import('../../core/agent-runtime.js');
-    const renderer = createFakeRenderer();
+    const input = scriptedInput('1');
     const result = await runChatTurn({
       chat: { id: 'chat-1', messages: [] },
       userMessage: 'hello',
       builtInSystemPrompt: 'System prompt',
       skillInventory: [],
       agentConfig: { provider: 'openai', model: 'gpt-5' },
-      handleToolCall: async ({ toolCall, toolName, arguments: toolArguments }) => {
-        const request = parseHumanInputRequest(toolName, toolArguments, toolCall.id);
-        if (!request) {
-          return { handled: false };
-        }
-        renderer.send('humanInput:request', request);
-        return { handled: true, result: { status: 'answered', answers: { scope: 'a' } } };
-      },
+      handleToolCall: input.handleToolCall,
     });
 
     expect(result).toMatchObject({
       status: 'cancelled',
       cancellation: { kind: 'human_input', reason: 'invalid' },
     });
-    expect(renderer.sent).toHaveLength(0);
+    expect(input.question).not.toHaveBeenCalled();
     expect(streamComplete).toHaveBeenCalledTimes(1);
     expect(result.messages.some((message) => message.role === 'tool')).toBe(false);
   });
@@ -373,10 +311,6 @@ describe('ask_user_input turn flow', () => {
   });
 
   it('preserves commas in CLI allowOther answers', async () => {
-    const {
-      collectHumanInputAnswer,
-      parseHumanInputRequest,
-    } = await import('../../cli/src/human-input-ui.js');
     const request = parseHumanInputRequest('ask_user_input', {
       questions: [{
         header: 'Location',
@@ -406,10 +340,6 @@ describe('ask_user_input turn flow', () => {
   });
 
   it('prefers exact option ids over display indices and the terminal exit token', async () => {
-    const {
-      collectHumanInputAnswer,
-      parseHumanInputRequest,
-    } = await import('../../cli/src/human-input-ui.js');
     const request = parseHumanInputRequest('ask_user_input', {
       questions: [{
         header: 'Numeric IDs',
@@ -453,10 +383,6 @@ describe('ask_user_input turn flow', () => {
   });
 
   it('escapes the terminal exit token for allowOther without making strings unrepresentable', async () => {
-    const {
-      collectHumanInputAnswer,
-      parseHumanInputRequest,
-    } = await import('../../cli/src/human-input-ui.js');
     const request = parseHumanInputRequest('ask_user_input', {
       questions: [{
         header: 'Literal',

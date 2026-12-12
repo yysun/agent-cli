@@ -1,8 +1,6 @@
 # Agent CLI
 
-Local-first agent runtime, flat `.agent-world` chat storage, one CLI binary, and a minimal Electron shell.
-
-The supported boundary is intentionally small: run agents locally through `agent-cli`, keep chat state on disk, load workspace instructions from `AGENTS.md`, and build the desktop shell from `electron/`.
+Run agents locally through `agent-cli` in one-shot or interactive mode. The CLI reads workspace instructions from `AGENTS.md` and saves chats under `.agent-world/chats`.
 
 ## What Stays
 
@@ -11,7 +9,6 @@ The supported boundary is intentionally small: run agents locally through `agent
 - `core/agent-runtime.ts`: provider/runtime integration.
 - `core/chat-store.ts`: flat chat storage under `.agent-world/chats`.
 - `core/agent-files.ts`: built-in prompt, workspace `AGENTS.md`, and skill inventory loading.
-- `electron/`: Electron main/preload code and the Electron-owned renderer.
 - `bin/agent-cli.js`: generated CLI executable.
 
 ## What Is Gone
@@ -32,12 +29,6 @@ npm install
 
 ```sh
 npm run build
-```
-
-Build the Electron shell separately:
-
-```sh
-npm run electron:build
 ```
 
 ## Run
@@ -83,18 +74,10 @@ Interactive commands:
 - `/use <chatId>`: switch chats
 - `/exit` or `/quit`: leave interactive mode
 
-Start Electron:
-
-```sh
-npm run electron:start
-```
-
-For multi-step workspace work, the agent can show a live checklist (`update_plan`,
-like Codex): the model sends the whole list of steps with their statuses and a
-short explanation when the plan changes. Electron shows it in Chat, and the
-terminal writes it to stderr. The checklist belongs to the current turn, is
-cleared on a new turn or chat switch, and never decides when the turn ends. Tool
-approval applies to the work itself.
+For multi-step work, the CLI writes a live checklist to stderr. Each `update_plan`
+call supplies the current steps, their statuses, and an optional explanation.
+The checklist lasts for one turn. It has no effect on tool approval or when the
+turn ends.
 
 A turn ends when the model replies without calling a tool, as in Claude Code,
 Codex and Copilot. That reply is the output exactly as written, saved once; no
@@ -109,7 +92,7 @@ call fail the turn: nothing on stdout, the message on stderr, exit code 1.
 Tool permission modes:
 
 - `auto`: tools run without asking.
-- `ask`: executable tool calls are presented for approval before any tool in the batch runs. The CLI prompts on the terminal; the Electron app renders an in-chat approval card. Denial, dismissal, timeout, malformed approval, or approval callback failure cancels the turn without executing the batch or returning to the model for a retry. When no interactive prompt is available, the turn is cancelled rather than silently approved.
+- `ask`: the CLI prompts in the terminal for approval before any tool in the batch runs. Denial, dismissal, timeout, malformed approval, or approval callback failure cancels the turn without executing the batch or returning to the model for a retry. When no interactive prompt is available, the turn is cancelled rather than silently approved.
 - `read`: the runtime restricts execution to read-only tools.
 
 A turn ends the way it does in Claude Code and Codex: when the model replies in
@@ -220,9 +203,14 @@ Supported credential keys include:
 npm run check
 npm run test:unit
 npm run test:e2e
-npm run electron:build
 ```
 
-`npm test` runs syntax, unit, and local `agent-cli` E2E checks.
+`npm test` runs the build, syntax checks, unit tests, and CLI end-to-end tests.
+The live suite uses `google` with `gemini-2.5-flash` and requires `GOOGLE_API_KEY`.
 
-Real-LLM E2E runs (`npm run test:e2e`) use provider `google` with model `gemini-2.5-flash` and require `GOOGLE_API_KEY`.
+Run the scripted end-to-end checks without provider credentials using a local fixture.
+
+```sh
+npm run build
+./node_modules/.bin/vitest run tests/e2e/live-turn-progress.e2e.test.js tests/e2e/plain-final-reply.e2e.test.js
+```

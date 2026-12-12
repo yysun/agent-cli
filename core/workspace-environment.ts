@@ -7,7 +7,7 @@
  * Key features:
  * - Preserves root precedence across an explicit workspace flag and cwd.
  * - Resolves `.env` from the selected workspace root for runtime defaults and credentials.
- * - Supports Electron workspace switching by replacing only values previously loaded from workspace `.env` files.
+ * - Refreshes workspace defaults without overriding shell variables.
  * - Creates a workspace `.env.example` template when no workspace `.env` exists and no template is present.
  * - Limits `.env` imports to provider credentials and Agent CLI runtime defaults.
  *

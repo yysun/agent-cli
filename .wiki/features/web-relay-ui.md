@@ -9,12 +9,12 @@ source_paths:
   - "web/src/relay-session.ts"
   - "README.md"
   - ".docs/done/2026/05/13/pure-relay-slash-commands.md"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Web Relay UI
 
-> Stale: the Vite web app was deleted. The kept desktop surface is [[electron-shell]].
+> Stale: the Vite web app was deleted.
 
 The web app is the browser side of a local `agent-cli --remote` session. It lets someone watch and guide the local run from a browser, but it is not a second copy of the agent.
 

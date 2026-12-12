@@ -4,14 +4,14 @@ type: "index"
 status: "active"
 language: "default"
 last_commit: "ce93207529f3206c6306d9195f96a4236d57fca9"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Agent CLI Wiki
 
 ## What is this?
 
-Agent CLI is a local-first command-line chat workspace with a minimal Electron shell. The supported product is intentionally narrow: one `agent-cli` binary, provider/runtime integration through `llm-runtime`, prompts and skills from the selected workspace, and durable chat state under `.agent-world/chats`.
+Agent CLI runs one-shot and interactive terminal chats through `llm-runtime`. It loads prompts and skills from the selected workspace and stores chat history in `.agent-world/chats`.
 
 The old relay server, web app, `agent-world-cli`, worlds, persisted agents, queues, and remote host mode are gone. Start with [[cli-entry-and-host-modes]], [[chat-turn-lifecycle]], [[chat-store]], and [[storage-layout]].
 
@@ -19,13 +19,13 @@ The old relay server, web app, `agent-world-cli`, worlds, persisted agents, queu
 
 Run a local turn with `npm run agent-cli -- "Summarize this workspace"`. Run `npm run agent-cli -- --new-chat "Map my next move"` to force a fresh chat, or omit the message with `npm run agent-cli --` to enter the interactive terminal prompt.
 
-You need provider credentials in the shell or invocation cwd `.env`. Runtime defaults can also come from `.env`: provider, model, temperature, max tokens, permissions, history count, streaming, stream trace, web search, and `AGENT_CLI_GLOBAL_SKILLS`. A successful local run streams or prints assistant output and writes chat files under `.agent-world/chats/{chatId}`.
+You need provider credentials in the shell or selected workspace’s `.env`. Runtime defaults can also come from `.env`: provider, model, temperature, max tokens, permissions, history count, streaming, stream trace, web search, and `AGENT_CLI_GLOBAL_SKILLS`. A successful local run streams or prints assistant output and writes chat files under `.agent-world/chats/{chatId}`.
 
 First read `README.md`, `package.json`, `cli/src/agent-cli.ts`, `cli/src/turn-executor.ts`, `core/chat-store.ts`, `core/workspace-environment.ts`, and `core/agent-files.ts`. A safe first change is adding a focused unit test around CLI parsing, chat persistence, or env loading. A tempting dangerous change is bringing back worlds, agents, relay/web paths, or `.chats` compatibility.
 
 ## Why does it exist?
 
-The project is trying to make an AI work session feel like local software, not a remote black box. The current design removes the old side products and keeps the useful core: local execution, local tools, local prompts, local chat storage, and a desktop shell that talks to the same runtime.
+The CLI keeps tools, instructions, and chat history in the user's workspace. Both one-shot and interactive runs use the same runtime and chat store.
 
 The tradeoff is deliberate. The product has less surface area, but fewer stale promises. Deleted surfaces are documented as stale pages, not current architecture: [[agent-world-cli]], [[agent-world-runtime]], [[remote-session-lifecycle]], [[relay-server-and-session-transport]], and [[web-relay-ui]].
 
@@ -34,8 +34,6 @@ The tradeoff is deliberate. The product has less surface area, but fewer stale p
 `agent-cli` parses flags, resolves the workspace root, loads allowed `.env` keys, creates `.agent-world` under the workspace, loads runtime defaults plus CLI overrides, loads `AGENTS.md` and skill inventory, opens or creates the target chat, then calls the shared model runtime. A completed turn is persisted by [[chat-store]].
 
 If there is no positional message, the same setup path enters [[auto-interactive-mode]]. Interactive commands such as `/new`, `/clear`, `/chats`, and `/use <chatId>` call the same chat-store functions as one-shot turns.
-
-Electron uses `electron/main.ts` as a main-process bridge over the same core runtime and chat store. It is not the old web relay app; it is a local desktop shell. See [[electron-shell]].
 
 ## Where is data saved?
 
@@ -68,7 +66,6 @@ There is no supported `.chats`, `.agent-world/worlds`, registry, `world.json`, `
 - [[configuration-and-runtime-precedence]] covers `.env`, CLI overrides, and provider validation.
 - [[prompt-and-skill-loading]] covers `AGENTS.md`, workspace skills, and opt-in global skills.
 - [[model-runner-handoff]] covers `core/agent-runtime.ts` and the `llm-runtime` completion loop.
-- [[electron-shell]] covers the local desktop surface.
 - [[testing-strategy]] covers the validation shape.
 
 ## What should I avoid breaking?
@@ -79,4 +76,4 @@ The fragile contracts are summarized in [[storage-layout]], [[workspace-root-res
 
 ## Where do I look first?
 
-For a normal chat bug, read [[chat-turn-lifecycle]], then `cli/src/agent-cli.ts`, `cli/src/turn-executor.ts`, `core/agent-runtime.ts`, and [[chat-store]]. For root or storage bugs, read [[workspace-root-resolution]], `core/workspace-environment.ts`, `core/paths.ts`, and `core/workspace-store.ts`. For skill loading, read [[prompt-and-skill-loading]] and `core/agent-files.ts`. For desktop behavior, read [[electron-shell]] and `electron/main.ts`.
+For a normal chat bug, read [[chat-turn-lifecycle]], then `cli/src/agent-cli.ts`, `cli/src/turn-executor.ts`, `core/agent-runtime.ts`, and [[chat-store]]. For root or storage bugs, read [[workspace-root-resolution]], `core/workspace-environment.ts`, `core/paths.ts`, and `core/workspace-store.ts`. For skill loading, read [[prompt-and-skill-loading]] and `core/agent-files.ts`.

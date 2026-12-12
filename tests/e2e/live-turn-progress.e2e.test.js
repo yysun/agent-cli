@@ -1,8 +1,8 @@
 /**
- * Scripted loopback checks of the built CLI and Electron turn checklist.
+ * Scripted loopback checks of the built CLI turn checklist.
  *
  * The checklist is model-maintained (`update_plan` with the whole list of steps and statuses): it is
- * shown on stderr and in Electron, never decides when the turn ends, and stays out of saved history.
+ * shown on stderr, never decides when the turn ends, and stays out of saved history.
  * A reply without a tool call ends the turn and is printed as written.
  */
 import { execFile } from 'node:child_process';
@@ -10,7 +10,6 @@ import { readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { _electron as electron } from 'playwright';
 import { expect, it } from 'vitest';
 import { createTestRoot, removeTestRoot } from '../helpers/test-root.js';
 import { startScriptedProvider, toolCall } from '../helpers/scripted-provider.js';
@@ -218,94 +217,3 @@ it('without a terminal, answers a stray ask_user_input call with a tool error an
     expect(provider.requests).toHaveLength(2);
   });
 });
-
-it('updates one Electron card, preserves verified progress on denial, then clears it on new chat', async () => {
-  await withFixture([
-    [plan({ [INSPECT]: 'in_progress', [CHANGE]: 'pending' }), readPackage()],
-    [plan({ [INSPECT]: 'completed', [CHANGE]: 'in_progress' })],
-    [writePackage()],
-    [plan({ [INSPECT]: 'in_progress', [CHANGE]: 'pending' }), readPackage('read-again')],
-    [toolCall('question', 'ask_user_input', {
-      type: 'single-select',
-      questions: [{
-        header: 'Version',
-        id: 'version',
-        question: 'Which fixture version should be used?',
-        options: [
-          { id: 'new', label: 'Use version 2', description: 'Update the fixture package.' },
-          { id: 'old', label: 'Keep version 1', description: 'Keep the existing fixture package.' },
-        ],
-      }],
-    })],
-    (request) => {
-      expect(request.messages.find((message) => message.tool_call_id === 'question')?.content).toContain('"new"');
-      return [plan({ [INSPECT]: 'completed', [CHANGE]: 'in_progress' }), writePackage('write-again')];
-    },
-    [plan({ [INSPECT]: 'completed', [CHANGE]: 'completed' })],
-    'The fixture now uses version 2.\n\nNext step: Run the fixture checks.',
-  ], async ({ root, provider, packageFile }) => {
-    const profile = path.join(root, 'electron-profile');
-    const app = await electron.launch({
-      args: [path.join(project, 'electron'), `--user-data-dir=${profile}`],
-      cwd: root,
-      env: runtimeEnv(provider.baseUrl),
-      timeout: 12000,
-    });
-
-    try {
-      const actualProfile = await app.evaluate(({ app }) => app.getPath('userData'));
-      expect(actualProfile).toBe(profile);
-      const page = await app.firstWindow();
-      await page.locator('#message-input').waitFor();
-      await page.evaluate(async (workspaceRoot) => {
-        if (!window.agentCliDesktop) throw Error('Missing desktop bridge.');
-        const actual = await window.agentCliDesktop.getWorkspace();
-        if (actual.workspaceRoot !== workspaceRoot) {
-          await window.agentCliDesktop.selectWorkspace({ workspaceRoot });
-        }
-      }, root);
-      await page.reload();
-
-      await page.getByLabel('Tool permission').selectOption('ask');
-      await page.getByLabel('Message input').fill('Inspect and update the fixture version.');
-      await page.getByRole('button', { name: 'Send message' }).click();
-
-      const approval = page.getByRole('region', { name: 'Tool approval request' });
-      const card = page.getByRole('region', { name: 'Execution plan' });
-      await approval.getByText('read_file', { exact: true }).first().waitFor();
-      await approval.getByRole('button', { name: 'Approve' }).click();
-      await approval.getByText('write_file', { exact: true }).first().waitFor();
-      await card.getByText('Completed', { exact: true }).waitFor();
-      const cardElement = await card.elementHandle();
-      expect(await card.count()).toBe(1);
-
-      await approval.getByRole('button', { name: 'Deny' }).click();
-      await card.getByText('Plan stopped', { exact: true }).waitFor();
-      await page.waitForFunction(() => !document.querySelector('#send-button')?.disabled);
-      expect(await cardElement.evaluate((node) => node.isConnected)).toBe(true);
-      expect(await card.getByText('Tool approval did not go through.').count()).toBe(1);
-      expect(await card.getByText('Completed', { exact: true }).count()).toBe(1);
-      expect(await readFile(packageFile, 'utf8')).toBe(originalPackage);
-
-      await page.getByRole('button', { name: 'New chat' }).click();
-      await card.waitFor({ state: 'detached' });
-
-      await page.getByLabel('Tool permission').selectOption('auto');
-      await page.getByLabel('Message input').fill('Inspect and update to the version I choose.');
-      await page.getByRole('button', { name: 'Send message' }).click();
-      await card.getByText('Plan · waiting for input', { exact: true }).waitFor();
-      expect(await card.getByText('Completed', { exact: true }).count()).toBe(0);
-      await page.getByText('Use version 2', { exact: true }).click();
-      await page.getByRole('button', { name: 'Submit' }).click();
-      await card.getByText('Plan complete', { exact: true }).waitFor();
-      await page.getByText(/Next step: Run the fixture checks\./u).waitFor();
-      expect(await readFile(packageFile, 'utf8')).toBe(changedPackage);
-
-      await page.reload();
-      await page.getByText(/Next step: Run the fixture checks\./u).waitFor();
-      expect(await card.count()).toBe(0);
-    } finally {
-      await app.close();
-    }
-  });
-}, 30000);

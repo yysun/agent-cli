@@ -10,7 +10,7 @@ source_paths:
   - "core/agent-runtime.ts"
   - "core/chat-store.ts"
   - "core/workspace-environment.ts"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Chat Turn Lifecycle
@@ -18,7 +18,7 @@ updated_at: "2026-05-26"
 This is the path for a normal local run such as `agent-cli "Summarize this repo"`.
 
 1. `cli/src/agent-cli.ts` parses flags and the user message.
-2. `prepareWorkspaceEnvironment()` resolves the workspace and loads allowlisted `.env` keys from the invocation cwd.
+2. `prepareWorkspaceEnvironment()` resolves the workspace and loads allowlisted `.env` keys from the selected workspace.
 3. `ensureWorkspaceWorld()` creates `.agent-world`, `.agent-world/chats`, and `.agent-world/skills` under the resolved workspace.
 4. Runtime defaults from `.env` and CLI overrides are normalized by `resolveEffectiveAgentConfig()`.
 5. The CLI loads `AGENTS.md`, skill inventory, and the requested chat.
@@ -35,7 +35,7 @@ If the CLI has no positional message, setup still happens and then the process e
 
 ## Streaming Behavior
 
-- By default the reply goes to stdout once it is accepted, not token by token (a stray `final_answer` answer streams as it is accepted). Electron chat shows plain replies the same way.
+- By default the reply goes to stdout once it is accepted, not token by token (a stray `final_answer` answer streams as it is accepted).
 - `--stream-off` prints only the final assistant response.
 - Verbose diagnostics and tool traces go to stderr.
 - Empty skill scopes are omitted from verbose startup diagnostics, so the CLI no longer prints `project: none`.
