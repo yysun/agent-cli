@@ -58,6 +58,21 @@ function normalizeString(value, label) {
   return normalized;
 }
 
+// The provider appends its request path directly to the API root.
+function normalizeBaseUrl(value: unknown): string | undefined {
+  const url = normalizeString(value, '--base-url');
+  if (url === undefined) return undefined;
+
+  if (!/^https?:\/\/[^/]/i.test(url) || /[\s\\?#]/.test(url) || !URL.canParse(url)) {
+    throw new Error('Invalid --base-url: expected an HTTP(S) API root without a query or fragment.');
+  }
+  const { username, password } = new URL(url);
+  if (username || password) {
+    throw new Error('Invalid --base-url: supply credentials through the environment.');
+  }
+  return url;
+}
+
 /**
  * @param {unknown} value
  * @param {string} label
@@ -230,6 +245,7 @@ function normalizeWebSearch(value) {
 export type AgentConfig = {
   provider?: string;
   model?: string;
+  baseUrl?: string;
   temperature?: number;
   maxTokens?: number;
   maxToolTurns?: number;
@@ -244,6 +260,7 @@ export type AgentConfig = {
 const AGENT_CONFIG_ALIASES = {
   provider: ['provider'],
   model: ['model', 'modal'],
+  baseUrl: ['baseUrl', 'base-url'],
   temperature: ['temperature'],
   maxTokens: ['maxTokens', 'maxOutputTokens', 'tokens', 'max-tokens', 'max-output-tokens'],
   maxToolTurns: ['maxToolTurns', 'max_tool_turns', 'max-tool-turns', 'maxConsecutiveToolTurns'],
@@ -269,6 +286,7 @@ export function normalizeAgentConfig(source) {
   const normalizedConfig: AgentConfig = {
     provider: normalizeString(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.provider), 'provider'),
     model: normalizeString(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.model), 'model'),
+    baseUrl: normalizeBaseUrl(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.baseUrl)),
     temperature: normalizeNumber(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.temperature), 'temperature'),
     maxTokens: normalizePositiveInteger(
       readAliasedValue(configSource, AGENT_CONFIG_ALIASES.maxTokens),

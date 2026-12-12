@@ -28,10 +28,16 @@ The workspace root is selected first:
 
 ## Runtime Layers
 
-The effective runtime config is:
+The CLI resolves each setting in order of increasing precedence.
 
-1. allowlisted `AGENT_CLI_*` defaults from `.env`
-2. CLI runtime flags
+1. Allowlisted defaults from the workspace `.env`
+2. Nonempty shell environment values
+3. CLI runtime flags
+
+`--base-url` overrides `OPENAI_COMPATIBLE_BASE_URL` for `openai-compatible` or
+`OLLAMA_BASE_URL` for `ollama` for the current invocation. Other providers reject
+the flag. The compatible provider sends its configured key to the selected
+[API endpoint](../../README.md#custom-api-endpoints).
 
 `core/agent-config.ts` normalizes aliases and validates values such as temperature, max tokens, tool permission, reasoning effort, history count, stream flags, and web search. CLI flags override `.env`.
 

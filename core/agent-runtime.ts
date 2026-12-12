@@ -66,6 +66,7 @@ import type { TurnPlanSnapshot } from './turn-plan.js';
 type RuntimeAgentConfig = {
   provider?: LLMProviderName;
   model?: string;
+  baseUrl?: string;
   temperature?: number;
   maxTokens?: number;
   maxToolTurns?: number;
@@ -207,6 +208,9 @@ const DEFAULT_MODELS: Partial<Record<LLMProviderName, string>> = {
 export function resolveRuntimeSelection(environment: NodeJS.ProcessEnv = process.env, agentConfig?: RuntimeAgentConfig) {
   const config = agentConfig ?? {};
   const provider = String(config.provider ?? 'openai').trim().toLowerCase();
+  if (config.baseUrl !== undefined && provider !== 'openai-compatible' && provider !== 'ollama') {
+    throw new Error('--base-url requires the openai-compatible or ollama provider.');
+  }
   const providerDefaultModel = provider === 'azure'
     ? String(environment.AZURE_OPENAI_DEPLOYMENT_NAME ?? '').trim()
     : DEFAULT_MODELS[provider as LLMProviderName];
@@ -296,7 +300,7 @@ function requireAnyEnvironmentVariable(environment, variableNames) {
  * @param {NodeJS.ProcessEnv} environment
  * @returns {ProviderConfig}
  */
-function resolveProviderConfig(provider: LLMProviderName, environment: NodeJS.ProcessEnv): ProviderConfig {
+function resolveProviderConfig(provider: LLMProviderName, environment: NodeJS.ProcessEnv, baseUrl?: string): ProviderConfig {
   switch (provider) {
     case 'openai':
       return {
@@ -317,11 +321,11 @@ function resolveProviderConfig(provider: LLMProviderName, environment: NodeJS.Pr
     case 'openai-compatible':
       return {
         apiKey: requireEnvironmentVariable(environment, 'OPENAI_COMPATIBLE_API_KEY'),
-        baseUrl: requireEnvironmentVariable(environment, 'OPENAI_COMPATIBLE_BASE_URL'),
+        baseUrl: baseUrl ?? requireEnvironmentVariable(environment, 'OPENAI_COMPATIBLE_BASE_URL'),
       };
     case 'ollama':
       return {
-        baseUrl: requireEnvironmentVariable(environment, 'OLLAMA_BASE_URL'),
+        baseUrl: baseUrl ?? requireEnvironmentVariable(environment, 'OLLAMA_BASE_URL'),
       };
     case 'azure':
       return {
@@ -353,7 +357,7 @@ export function validateRuntimeEnvironment(environment: NodeJS.ProcessEnv = proc
 
   const provider = normalizedProvider as LLMProviderName;
 
-  const providerConfig = resolveProviderConfig(provider, environment);
+  const providerConfig = resolveProviderConfig(provider, environment, agentConfig.baseUrl);
   const model = runtimeSelection.model || (
     provider === 'azure' && 'deployment' in providerConfig
       ? providerConfig.deployment

@@ -31,6 +31,18 @@ function normalizeString(value, label) {
   }
   return normalized;
 }
+function normalizeBaseUrl(value) {
+  const url = normalizeString(value, "--base-url");
+  if (url === void 0) return void 0;
+  if (!/^https?:\/\/[^/]/i.test(url) || /[\s\\?#]/.test(url) || !URL.canParse(url)) {
+    throw new Error("Invalid --base-url: expected an HTTP(S) API root without a query or fragment.");
+  }
+  const { username, password } = new URL(url);
+  if (username || password) {
+    throw new Error("Invalid --base-url: supply credentials through the environment.");
+  }
+  return url;
+}
 function normalizeNumber(value, label) {
   if (value === void 0 || value === null || value === "") {
     return void 0;
@@ -141,6 +153,7 @@ function normalizeWebSearch(value) {
 var AGENT_CONFIG_ALIASES = {
   provider: ["provider"],
   model: ["model", "modal"],
+  baseUrl: ["baseUrl", "base-url"],
   temperature: ["temperature"],
   maxTokens: ["maxTokens", "maxOutputTokens", "tokens", "max-tokens", "max-output-tokens"],
   maxToolTurns: ["maxToolTurns", "max_tool_turns", "max-tool-turns", "maxConsecutiveToolTurns"],
@@ -159,6 +172,7 @@ function normalizeAgentConfig(source) {
   const normalizedConfig = {
     provider: normalizeString(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.provider), "provider"),
     model: normalizeString(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.model), "model"),
+    baseUrl: normalizeBaseUrl(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.baseUrl)),
     temperature: normalizeNumber(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.temperature), "temperature"),
     maxTokens: normalizePositiveInteger(
       readAliasedValue(configSource, AGENT_CONFIG_ALIASES.maxTokens),
@@ -630,6 +644,9 @@ var DEFAULT_MODELS = {
 function resolveRuntimeSelection(environment = process.env, agentConfig) {
   const config = agentConfig ?? {};
   const provider = String(config.provider ?? "openai").trim().toLowerCase();
+  if (config.baseUrl !== void 0 && provider !== "openai-compatible" && provider !== "ollama") {
+    throw new Error("--base-url requires the openai-compatible or ollama provider.");
+  }
   const providerDefaultModel = provider === "azure" ? String(environment.AZURE_OPENAI_DEPLOYMENT_NAME ?? "").trim() : DEFAULT_MODELS[provider];
   const model = String(
     config.model ?? providerDefaultModel ?? ""
@@ -670,7 +687,7 @@ function requireEnvironmentVariable(environment, variableName) {
   }
   return value;
 }
-function resolveProviderConfig(provider, environment) {
+function resolveProviderConfig(provider, environment, baseUrl) {
   switch (provider) {
     case "openai":
       return {
@@ -691,11 +708,11 @@ function resolveProviderConfig(provider, environment) {
     case "openai-compatible":
       return {
         apiKey: requireEnvironmentVariable(environment, "OPENAI_COMPATIBLE_API_KEY"),
-        baseUrl: requireEnvironmentVariable(environment, "OPENAI_COMPATIBLE_BASE_URL")
+        baseUrl: baseUrl ?? requireEnvironmentVariable(environment, "OPENAI_COMPATIBLE_BASE_URL")
       };
     case "ollama":
       return {
-        baseUrl: requireEnvironmentVariable(environment, "OLLAMA_BASE_URL")
+        baseUrl: baseUrl ?? requireEnvironmentVariable(environment, "OLLAMA_BASE_URL")
       };
     case "azure":
       return {
@@ -716,7 +733,7 @@ function validateRuntimeEnvironment(environment = process.env, agentConfig = {})
     throw new Error(`Unsupported LLM provider: ${configuredProvider}`);
   }
   const provider = normalizedProvider;
-  const providerConfig = resolveProviderConfig(provider, environment);
+  const providerConfig = resolveProviderConfig(provider, environment, agentConfig.baseUrl);
   const model = runtimeSelection.model || (provider === "azure" && "deployment" in providerConfig ? providerConfig.deployment : "");
   if (!model) {
     throw new Error(`Missing LLM model. Set AGENT_CLI_MODEL in .env or pass --model for provider ${provider}.`);
@@ -3459,8 +3476,9 @@ function usageText() {
     "",
     "  --new-chat creates a chat and prints chat_id=<id> to stderr.",
     "",
-    "Runtime options override AGENT_CLI_PROVIDER and AGENT_CLI_MODEL from .env when provided:",
+    "Runtime options override environment settings for this run:",
     "  --provider <name>                 --model <name>",
+    "  --base-url <url>                  API root for openai-compatible or ollama",
     "  --temperature <number>            --max-tokens <number>",
     "  --tool-permission <auto|ask|read> --reasoning-effort <level>",
     "  --past-messages <count>           --stream-trace <true|false>",
@@ -3474,6 +3492,7 @@ function usageText() {
     '  agent-cli --verbose "What should I do first?"',
     '  agent-cli --stream-off "What should I do first?"',
     '  agent-cli --workspace /path/to/workspace "Summarize this repo"',
+    '  agent-cli --provider ollama --model my-model --base-url http://localhost:11434/v1 "Hello"',
     '  agent-cli --provider google --model gemini-2.5-pro "Summarize this repo"'
   ].join("\n");
 }
@@ -3613,21 +3632,15 @@ function parseArguments(argv) {
         index = result.nextIndex;
         continue;
       }
-      if (flagName === "provider") {
+      if (flagName === "provider" || flagName === "base-url" || flagName === "model") {
         const result = readFlagValue(argv, index, inlineValue, flagName);
-        runtimeOverrides.provider = result.value;
+        runtimeOverrides[flagName] = result.value;
         index = result.nextIndex;
         continue;
       }
       if (flagName === "workspace") {
         const result = readFlagValue(argv, index, inlineValue, flagName);
         workspaceRoot = String(result.value);
-        index = result.nextIndex;
-        continue;
-      }
-      if (flagName === "model") {
-        const result = readFlagValue(argv, index, inlineValue, flagName);
-        runtimeOverrides.model = result.value;
         index = result.nextIndex;
         continue;
       }
@@ -3837,6 +3850,7 @@ async function main(argv = process.argv.slice(2), io = { stdout: process.stdout,
     optionAgentConfig: options.agentConfig,
     runtimeOverrides
   });
+  const runtimeSelection = resolveRuntimeSelection(process.env, agentConfig);
   const effectiveStreamOff = streamOff || agentConfig.stream === false;
   const [workspaceSystemPrompt, scopedSkillInventory] = await Promise.all([
     loadWorkspaceSystemPrompt(),
@@ -3853,7 +3867,7 @@ async function main(argv = process.argv.slice(2), io = { stdout: process.stdout,
     stderr.write(
       `${startupText(
         WORKSPACE_ROOT,
-        resolveRuntimeSelection(process.env, agentConfig),
+        runtimeSelection,
         scopedSkillInventory
       )}
 `

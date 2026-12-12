@@ -42,6 +42,8 @@ The repo checks the kept product surfaces: CLI, core runtime/config/storage, ski
 
 ## E2E Coverage
 
+`base-url.e2e.test.js` verifies routing for both custom endpoint providers and checks that the next invocation uses the workspace default.
+
 `live-turn-progress.e2e.test.js` and `plain-final-reply.e2e.test.js` run the built CLI against a local scripted provider. They check stderr progress, stdout replies, and persisted history without live model calls.
 
 `workspace-storage.e2e.test.js` checks that a fresh workspace ignores older data, loads current skills, and resumes a saved chat using the local fixture.

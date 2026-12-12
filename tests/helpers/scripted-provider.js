@@ -13,7 +13,7 @@ export async function startScriptedProvider(reply) {
       for await (const chunk of request) payload += chunk;
       const body = JSON.parse(payload);
       requests.push(body);
-      const result = await reply(body, requests.length - 1);
+      const result = await reply(body, requests.length - 1, request.url);
       const isText = typeof result === 'string';
       const message = isText
         ? { role: 'assistant', content: result }

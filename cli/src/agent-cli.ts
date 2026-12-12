@@ -165,8 +165,9 @@ export function usageText(): string {
     '',
     '  --new-chat creates a chat and prints chat_id=<id> to stderr.',
     '',
-    'Runtime options override AGENT_CLI_PROVIDER and AGENT_CLI_MODEL from .env when provided:',
+    'Runtime options override environment settings for this run:',
     '  --provider <name>                 --model <name>',
+    '  --base-url <url>                  API root for openai-compatible or ollama',
     '  --temperature <number>            --max-tokens <number>',
     '  --tool-permission <auto|ask|read> --reasoning-effort <level>',
     '  --past-messages <count>           --stream-trace <true|false>',
@@ -180,6 +181,7 @@ export function usageText(): string {
     '  agent-cli --verbose "What should I do first?"',
     '  agent-cli --stream-off "What should I do first?"',
     '  agent-cli --workspace /path/to/workspace "Summarize this repo"',
+    '  agent-cli --provider ollama --model my-model --base-url http://localhost:11434/v1 "Hello"',
     '  agent-cli --provider google --model gemini-2.5-pro "Summarize this repo"',
   ].join('\n');
 }
@@ -377,9 +379,9 @@ export function parseArguments(argv: string[]): ParsedArguments {
         continue;
       }
 
-      if (flagName === 'provider') {
+      if (flagName === 'provider' || flagName === 'base-url' || flagName === 'model') {
         const result = readFlagValue(argv, index, inlineValue, flagName);
-        runtimeOverrides.provider = result.value;
+        runtimeOverrides[flagName] = result.value;
         index = result.nextIndex;
         continue;
       }
@@ -387,13 +389,6 @@ export function parseArguments(argv: string[]): ParsedArguments {
       if (flagName === 'workspace') {
         const result = readFlagValue(argv, index, inlineValue, flagName);
         workspaceRoot = String(result.value);
-        index = result.nextIndex;
-        continue;
-      }
-
-      if (flagName === 'model') {
-        const result = readFlagValue(argv, index, inlineValue, flagName);
-        runtimeOverrides.model = result.value;
         index = result.nextIndex;
         continue;
       }
@@ -647,6 +642,7 @@ export async function main(
     optionAgentConfig: options.agentConfig,
     runtimeOverrides,
   });
+  const runtimeSelection = resolveRuntimeSelection(process.env, agentConfig);
   const effectiveStreamOff = streamOff || agentConfig.stream === false;
 
   const [workspaceSystemPrompt, scopedSkillInventory] = await Promise.all([
@@ -665,7 +661,7 @@ export async function main(
     stderr.write(
       `${startupText(
         WORKSPACE_ROOT,
-        resolveRuntimeSelection(process.env, agentConfig),
+        runtimeSelection,
         scopedSkillInventory,
       )}\n`,
     );

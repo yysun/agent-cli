@@ -23,7 +23,7 @@ There is no current `runtime.json`, selected-agent metadata, or selected-agent r
 
 ## What It Normalizes
 
-- provider and model
+- provider, model and the optional `--base-url` API root
 - temperature and max token limits
 - tool permission and reasoning effort
 - web search settings

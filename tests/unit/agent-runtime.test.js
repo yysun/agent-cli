@@ -194,6 +194,20 @@ describe('agent-runtime', () => {
     });
   });
 
+  it('keeps the endpoint override local to the turn config and still requires the compatible key', async () => {
+    const { validateRuntimeEnvironment } = await import('../../core/agent-runtime.js');
+    const baseUrl = 'https://override.example.test/v1';
+    const config = { provider: 'openai-compatible', model: 'fixture' };
+    const env = { OPENAI_COMPATIBLE_API_KEY: 'test-key', OPENAI_COMPATIBLE_BASE_URL: 'https://default.example.test/v1' };
+    expect(validateRuntimeEnvironment(env, { ...config, baseUrl }).providers['openai-compatible'])
+      .toEqual({ apiKey: 'test-key', baseUrl });
+    expect(validateRuntimeEnvironment(env, config).providers['openai-compatible'].baseUrl)
+      .toBe('https://default.example.test/v1');
+    expect(() => validateRuntimeEnvironment({}, { ...config, baseUrl })).toThrow('OPENAI_COMPATIBLE_API_KEY');
+    expect(() => validateRuntimeEnvironment(env, { provider: 'ollama', model: 'fixture' }))
+      .toThrow('OLLAMA_BASE_URL');
+  });
+
   it('fails clearly when the selected provider is missing credentials', async () => {
     delete process.env.OPENAI_API_KEY;
 

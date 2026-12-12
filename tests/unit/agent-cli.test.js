@@ -276,6 +276,32 @@ describe('agent-cli entrypoint', () => {
     expect(() => parseArguments(['--new-agent', 'research'])).toThrow('Unknown flag: --new-agent');
   });
 
+  it('accepts both --base-url forms and keeps escaped flags in the message', async () => {
+    const { parseArguments, usageText } = await loadCliModule();
+    const baseUrl = 'https://gateway.example.test/team/v1/';
+    expect(usageText()).toContain('--base-url <url>');
+    for (const args of [['--base-url', baseUrl], [`--base-url=${baseUrl}`]]) {
+      expect(parseArguments([...args, '--', '--base-url', 'example'])).toMatchObject({
+        runtimeOverrides: { baseUrl },
+        message: '--base-url example',
+      });
+    }
+    expect(() => parseArguments(['--base-url', '--model', 'test'])).toThrow('Missing value for flag: --base-url');
+    for (const invalid of ['', 'localhost:1234', 'https://', 'file:///tmp/x', 'https://host/v1?key=secret',
+      'https://host/#fragment', 'https://user:secret@host/v1']) {
+      expect(() => parseArguments([`--base-url=${invalid}`])).toThrow(/--base-url/);
+    }
+  });
+
+  it('rejects an incompatible provider before creating a chat', async () => {
+    const root = await createTestRoot();
+    rootsToClean.push(root);
+    const { main } = await loadCliModule(root);
+    await expect(main(['--provider', 'openai', '--base-url', 'https://example.test/v1', '--new-chat', 'Hi'],
+      createIoCapture())).rejects.toThrow('--base-url requires the openai-compatible or ollama provider');
+    expect(await readdir(path.join(root, '.agent-cli', 'chats'))).toEqual([]);
+  });
+
   it('parses --chat-id with the usual options and preserves escaped messages', async () => {
     const { parseArguments } = await loadCliModule();
 

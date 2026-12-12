@@ -130,6 +130,7 @@ CLI flags override `.env`:
 
 - `--provider <name>`
 - `--model <name>`
+- `--base-url <url>` (for `openai-compatible` and `ollama`)
 - `--temperature <number>`
 - `--max-tokens <number>`
 - `--tool-permission <auto|ask|read>` (`ask` prompts on the terminal before each tool call)
@@ -144,6 +145,22 @@ Example:
 ```sh
 npm run agent-cli -- --provider openai --model gpt-5 "Inspect this repo"
 ```
+
+### Custom API endpoints
+
+`--base-url` overrides `OPENAI_COMPATIBLE_BASE_URL` or `OLLAMA_BASE_URL` for one
+invocation, including all turns in an interactive session. The provider and model
+can come from flags or the environment.
+
+```sh
+agent-cli --provider ollama --model my-model --base-url http://localhost:11434/v1 "Hello"
+agent-cli --provider openai-compatible --model my-model --base-url=https://gateway.example.com/v1 "Hello"
+```
+
+Use a trusted HTTP or HTTPS API root. The client appends `/chat/completions`.
+Leave credentials, query strings and fragments out of the URL. With
+`openai-compatible`, the CLI sends `OPENAI_COMPATIBLE_API_KEY` to the selected
+endpoint. Set that key in the shell or workspace `.env`. Ollama needs no API key.
 
 ## Prompt Loading
 
@@ -220,5 +237,5 @@ Run the scripted end-to-end checks without provider credentials using a local fi
 
 ```sh
 npm run build
-./node_modules/.bin/vitest run tests/e2e/live-turn-progress.e2e.test.js tests/e2e/plain-final-reply.e2e.test.js tests/e2e/workspace-storage.e2e.test.js
+./node_modules/.bin/vitest run tests/e2e/base-url.e2e.test.js tests/e2e/live-turn-progress.e2e.test.js tests/e2e/plain-final-reply.e2e.test.js tests/e2e/workspace-storage.e2e.test.js
 ```
