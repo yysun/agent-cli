@@ -50,5 +50,3 @@ jobs:
         run: npm publish "./$TARBALL" --access public --provenance
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
-          # Only needed for the first release, before npm trusted publishing is configured.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

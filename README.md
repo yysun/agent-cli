@@ -258,5 +258,5 @@ authorizes `yysun/agent-cli` to publish through `publish.yml` using GitHub Actio
 From a clean, up-to-date `main` checkout, bump the version and push the tag npm creates.
 
 ```sh
-tag=$(npm version patch) && git push --atomic origin main "refs/tags/$tag"
+tag=$(npm version patch) && git push origin main && git push origin "refs/tags/$tag"
 ```
