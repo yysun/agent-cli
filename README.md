@@ -20,26 +20,30 @@ Run agents locally through `agent-cli` in one-shot or interactive mode. The CLI 
 
 ## Install
 
+Use Node.js 22 or later. The npm package installs the `agent-cli` command.
+
 ```sh
-npm install
+npm install -g @apprun/agent-cli
+agent-cli --help
 ```
 
-## Build
+## Build from source
 
 ```sh
+npm ci
 npm run build
 ```
 
 ## Run
 
 ```sh
-npm run agent-cli -- "Summarize this workspace"
+agent-cli "Summarize this workspace"
 ```
 
 Start a new chat:
 
 ```sh
-npm run agent-cli -- --new-chat "Map my next move"
+agent-cli --new-chat "Map my next move"
 ```
 
 `--new-chat` writes `chat_id=<id>` to stderr as soon as the chat is saved. The
@@ -63,7 +67,7 @@ becomes current when the turn is saved.
 Use interactive mode by omitting the message:
 
 ```sh
-npm run agent-cli --
+agent-cli
 ```
 
 Interactive commands:
@@ -233,9 +237,26 @@ npm run test:e2e
 `npm test` runs the build, syntax checks, unit tests, and CLI end-to-end tests.
 The live suite uses `google` with `gemini-2.5-flash` and requires `GOOGLE_API_KEY`.
 
-Run the scripted end-to-end checks without provider credentials using a local fixture.
+Run the release checks without provider credentials. This builds the CLI and runs
+the unit tests and all scripted end-to-end tests against local fixtures.
 
 ```sh
-npm run build
-./node_modules/.bin/vitest run tests/e2e/base-url.e2e.test.js tests/e2e/live-turn-progress.e2e.test.js tests/e2e/plain-final-reply.e2e.test.js tests/e2e/workspace-storage.e2e.test.js
+npm run test:offline
+```
+
+## Publish to npm
+
+[Publish to npm](https://github.com/yysun/agent-cli/actions/workflows/publish.yml)
+runs when you push a new stable tag (`X.Y.Z` or `vX.Y.Z`) matching the version in
+`package.json`. Push only one tag per version. The workflow runs the release checks,
+installs the tarball in a temporary directory, verifies `agent-cli --help`, and
+publishes that tarball publicly with provenance.
+
+For releases after `0.1.0`, npm [trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+authorizes `yysun/agent-cli` to publish through `publish.yml` using GitHub Actions OIDC.
+
+From a clean, up-to-date `main` checkout, bump the version and push the tag npm creates.
+
+```sh
+tag=$(npm version patch) && git push --atomic origin main "refs/tags/$tag"
 ```
