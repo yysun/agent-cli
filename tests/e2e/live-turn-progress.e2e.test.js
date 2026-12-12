@@ -120,7 +120,7 @@ it('shows the checklist, adds no model rounds, and replays history without plan 
 
     const chatId = currentChatId(result);
     expect(chatId).toBeDefined();
-    const chatRoot = path.join(root, '.agent-world', 'chats', chatId);
+    const chatRoot = path.join(root, '.agent-cli', 'chats', chatId);
     for (const file of ['messages.jsonl', 'events.jsonl']) {
       const contents = await readFile(path.join(chatRoot, file), 'utf8');
       expect(contents).not.toMatch(/update_plan|Verify the fixture version/u);
@@ -146,7 +146,7 @@ it.each(['streaming', 'stream-off'])('prints a plain reply with open steps and s
     expect(result.stdout).not.toContain('unfinished work');
     expect(provider.requests).toHaveLength(2);
 
-    const messagesFile = path.join(root, '.agent-world', 'chats', currentChatId(result), 'messages.jsonl');
+    const messagesFile = path.join(root, '.agent-cli', 'chats', currentChatId(result), 'messages.jsonl');
     const history = (await readFile(messagesFile, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
     const replies = history.filter((message) => message.role === 'assistant' && message.content);
     expect(replies.map((message) => message.content)).toEqual([reply]);

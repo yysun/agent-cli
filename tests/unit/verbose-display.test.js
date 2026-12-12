@@ -75,11 +75,11 @@ describe('verbose display', () => {
     });
 
     display.writeDiagnostic('\n  ✓ model.response stopKind=tool_call · finish_reason=tool_calls\n', 'model_response');
-    display.writeDiagnostic('\n  ↳ load_skill {"skill_id":"agent-world-skill"}', 'tool_call');
+    display.writeDiagnostic('\n  ↳ load_skill {"skill_id":"example-skill"}', 'tool_call');
 
     expect(io.stderrText()).toBe([
       '\u001b[90m\n  ✓ model.response stopKind=tool_call · finish_reason=tool_calls\n\u001b[0m',
-      '\u001b[90m\n  ↳ load_skill {"skill_id":"agent-world-skill"}\u001b[0m',
+      '\u001b[90m\n  ↳ load_skill {"skill_id":"example-skill"}\u001b[0m',
     ].join(''));
     expect(io.stderrText()).not.toContain('tool_calls\n\u001b[0m\u001b[90m\n\n  ↳');
   });

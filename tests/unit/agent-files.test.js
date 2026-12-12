@@ -7,7 +7,6 @@
  *
  * Recent changes:
  * - 2026-05-26: Added opt-in global skill loading coverage for both home skill roots.
- * - 2026-05-26: Removed selected-world skills and switched workspace skills to `.agent-world/skills`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -56,7 +55,7 @@ afterEach(async () => {
 });
 
 describe('agent-files', () => {
-  it('loads AGENTS.md and workspace skills from .agent-world/skills in lexical order', async () => {
+  it('loads AGENTS.md and workspace skills from .agent-cli/skills in lexical order', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
 
@@ -69,9 +68,9 @@ describe('agent-files', () => {
       name: 'alpha-skill',
       description: 'Loaded first.',
     });
-    await mkdir(path.join(rootPath, '.agent-world', 'skills', 'invalid'), { recursive: true });
+    await mkdir(path.join(rootPath, '.agent-cli', 'skills', 'invalid'), { recursive: true });
     await writeFile(
-      path.join(rootPath, '.agent-world', 'skills', 'invalid', 'SKILL.md'),
+      path.join(rootPath, '.agent-cli', 'skills', 'invalid', 'SKILL.md'),
       '# Missing front matter\n',
       'utf8',
     );
@@ -98,9 +97,9 @@ describe('agent-files', () => {
     const homeRoot = await createTestRoot();
     rootsToClean.push(rootPath, homeRoot);
 
-    await mkdir(path.join(homeRoot, '.agent-world', 'skills', 'user-only'), { recursive: true });
+    await mkdir(path.join(homeRoot, '.agent-cli', 'skills', 'user-only'), { recursive: true });
     await writeFile(
-      path.join(homeRoot, '.agent-world', 'skills', 'user-only', 'SKILL.md'),
+      path.join(homeRoot, '.agent-cli', 'skills', 'user-only', 'SKILL.md'),
       ['---', 'name: user-skill', 'description: User only.', '---', '', '# User', ''].join('\n'),
       'utf8',
     );
@@ -129,15 +128,15 @@ describe('agent-files', () => {
     rootsToClean.push(rootPath, homeRoot);
     process.env.AGENT_CLI_GLOBAL_SKILLS = 'true';
 
-    await mkdir(path.join(homeRoot, '.agent-world', 'skills', 'user-only'), { recursive: true });
+    await mkdir(path.join(homeRoot, '.agent-cli', 'skills', 'user-only'), { recursive: true });
     await writeFile(
-      path.join(homeRoot, '.agent-world', 'skills', 'user-only', 'SKILL.md'),
+      path.join(homeRoot, '.agent-cli', 'skills', 'user-only', 'SKILL.md'),
       ['---', 'name: user-skill', 'description: User only.', '---', '', '# User', ''].join('\n'),
       'utf8',
     );
-    await mkdir(path.join(homeRoot, '.agent-world', 'skills', 'duplicate'), { recursive: true });
+    await mkdir(path.join(homeRoot, '.agent-cli', 'skills', 'duplicate'), { recursive: true });
     await writeFile(
-      path.join(homeRoot, '.agent-world', 'skills', 'duplicate', 'SKILL.md'),
+      path.join(homeRoot, '.agent-cli', 'skills', 'duplicate', 'SKILL.md'),
       ['---', 'name: duplicate-skill', 'description: User duplicate.', '---', '', '# User duplicate', ''].join('\n'),
       'utf8',
     );
@@ -288,7 +287,7 @@ describe('agent-files', () => {
         promises: {
           ...actual.promises,
           stat: vi.fn(async (targetPath) => {
-            if (String(targetPath).endsWith('/.agent-world/skills')) {
+            if (String(targetPath).endsWith('/.agent-cli/skills')) {
               const error = new Error('Permission denied');
               // @ts-expect-error Test-only error shape.
               error.code = 'EACCES';

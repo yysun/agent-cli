@@ -10,12 +10,12 @@ source_paths:
   - "core/paths.ts"
   - "core/workspace-environment.ts"
   - "core/workspace-store.ts"
-updated_at: "2026-06-02"
+updated_at: "2026-12-12"
 ---
 
 # Workspace Root Resolution
 
-The workspace root decides where Agent CLI reads `AGENTS.md`, stores `.agent-world`, and finds workspace skills. It must not drift from the user's selected workspace.
+The workspace root decides where Agent CLI reads `AGENTS.md`, stores `.agent-cli`, and finds workspace skills. It must not drift from the user's selected workspace.
 
 ## Precedence
 
@@ -32,7 +32,7 @@ Only allowlisted keys are copied into `process.env`; see [[configuration-and-run
 
 ## Storage Guarantee
 
-`.agent-world` must be created under the resolved workspace root.
+`.agent-cli` must be created under the resolved workspace root.
 
 This is a fragile contract because a cwd/workspace mix-up silently writes chats to the wrong place. Tests cover both explicit `--workspace` selection and cwd fallback.
 

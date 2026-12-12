@@ -1,13 +1,13 @@
 # Agent CLI
 
-Run agents locally through `agent-cli` in one-shot or interactive mode. The CLI reads workspace instructions from `AGENTS.md` and saves chats under `.agent-world/chats`.
+Run agents locally through `agent-cli` in one-shot or interactive mode. The CLI reads workspace instructions from `AGENTS.md` and saves chats under `.agent-cli/chats`.
 
 ## What Stays
 
 - `cli/src/agent-cli.ts`: CLI argument parsing, one-shot turns, and interactive terminal chat.
 - `cli/src/turn-executor.ts`: terminal turn execution and stream-trace persistence.
 - `core/agent-runtime.ts`: provider/runtime integration.
-- `core/chat-store.ts`: flat chat storage under `.agent-world/chats`.
+- `core/chat-store.ts`: flat chat storage under `.agent-cli/chats`.
 - `core/agent-files.ts`: built-in prompt, workspace `AGENTS.md`, and skill inventory loading.
 - `bin/agent-cli.js`: generated CLI executable.
 
@@ -15,9 +15,8 @@ Run agents locally through `agent-cli` in one-shot or interactive mode. The CLI 
 
 - No relay server.
 - No web app.
-- No `agent-world-cli` binary.
 - No `agent-cli --remote`.
-- No worlds, world ids, registry, agents folder, or `agent.json`.
+- No workflow metadata, agent registry, or persisted agents.
 
 ## Install
 
@@ -160,8 +159,7 @@ Workspace root resolution:
 Durable workspace state is flat:
 
 ```text
-.agent-world/
-  world.json
+.agent-cli/
   chats/
     current.json
     {chatId}/
@@ -173,11 +171,21 @@ Durable workspace state is flat:
     .../SKILL.md
 ```
 
-Workspace skills in `.agent-world/skills` always load. Global skills are opt-in: set `AGENT_CLI_GLOBAL_SKILLS=true` to also load `~/.agent-world/skills` and `~/.agents/skills`. Workspace skills win when skill ids collide.
+Workspace skills in `.agent-cli/skills` always load. Global skills are opt-in: set `AGENT_CLI_GLOBAL_SKILLS=true` to also load `~/.agent-cli/skills` and `~/.agents/skills`. Workspace skills win when skill ids collide.
 
-If `.agent-world/world.json` exists, CLI startup diagnostics parse it as best-effort metadata, then print the configured workflow plus agent list when present. This file is metadata for display; it does not restore persisted worlds or agent selection.
+### Copying existing chats and skills
 
-No `.chats` compatibility path is current. No `.agent-world/worlds`, registry, `agents`, or `agent.json` layout is current.
+Agent CLI starts fresh in `.agent-cli`. It leaves `.agent-world` untouched. To bring selected data forward, close the CLI and copy whole folders using the paths below. Skip any destination folder that already exists to avoid mixing transcripts or replacing skills.
+
+| Data | Copy from | Copy to |
+| --- | --- | --- |
+| Workspace chat | `.agent-world/chats/<chatId>/` | `.agent-cli/chats/<chatId>/` |
+| Workspace skill | `.agent-world/skills/<skill>/` | `.agent-cli/skills/<skill>/` |
+| Personal skill | `~/.agent-world/skills/<skill>/` | `~/.agent-cli/skills/<skill>/` |
+
+Keep the same folder names and leave `current.json` in place. Restart the CLI, run `/chats`, then use `/use <chatId>` to select a copied chat. Personal skills still require `AGENT_CLI_GLOBAL_SKILLS=true`.
+
+Keep `.agent-cli/` in the workspace's `.gitignore` to protect chat history.
 
 ## Environment
 
@@ -212,5 +220,5 @@ Run the scripted end-to-end checks without provider credentials using a local fi
 
 ```sh
 npm run build
-./node_modules/.bin/vitest run tests/e2e/live-turn-progress.e2e.test.js tests/e2e/plain-final-reply.e2e.test.js
+./node_modules/.bin/vitest run tests/e2e/live-turn-progress.e2e.test.js tests/e2e/plain-final-reply.e2e.test.js tests/e2e/workspace-storage.e2e.test.js
 ```

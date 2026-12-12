@@ -6,12 +6,11 @@
  * - Build temporary repo-like fixtures for isolated Vitest runs.
  *
  * Key features:
- * - Creates temporary Agent CLI roots with AGENTS/.agent-world fixtures on demand.
- * - Provides helpers for flat `.agent-world` fixture paths.
+ * - Creates temporary Agent CLI roots with AGENTS/.agent-cli fixtures on demand.
+ * - Provides helpers for flat `.agent-cli` fixture paths.
  * - Provides JSON and stdout helpers used by both unit and e2e suites.
  *
  * Recent changes:
- * - 2026-05-26: Switched workspace skill fixtures to `.agent-world/skills`.
  * - 2026-05-07: Added shared test-fixture helpers for unit and e2e coverage.
  * - 2026-05-23: Added optional TTY flags to output capture helpers.
  */
@@ -39,15 +38,7 @@ export async function writeSystemPrompt(rootPath, content = 'System prompt') {
 
 /** @param {string} rootPath */
 export async function ensureSkillsRoot(rootPath) {
-  await mkdir(path.join(rootPath, '.agent-world', 'skills'), { recursive: true });
-}
-
-/**
- * @param {string} rootPath
- * @param {string} [worldId]
- */
-export function buildWorldRoot(rootPath, worldId = 'default') {
-  return path.join(rootPath, '.agent-world');
+  await mkdir(path.join(rootPath, '.agent-cli', 'skills'), { recursive: true });
 }
 
 /**
@@ -56,7 +47,7 @@ export function buildWorldRoot(rootPath, worldId = 'default') {
  * @param {{ name: string, description: string, body?: string }} skill
  */
 export async function writeSkill(rootPath, relativeDirectory, { name, description, body = '# Skill\n' }) {
-  const directoryPath = path.join(rootPath, '.agent-world', 'skills', relativeDirectory);
+  const directoryPath = path.join(rootPath, '.agent-cli', 'skills', relativeDirectory);
   await mkdir(directoryPath, { recursive: true });
   const fileContent = [
     '---',

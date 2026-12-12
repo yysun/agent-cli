@@ -10,7 +10,7 @@ source_paths:
   - "core/chat-store.ts"
   - "tests/unit/agent-cli.test.js"
   - ".docs/done/2026/05/20/auto-interactive-mode.md"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Auto Interactive Mode
@@ -37,4 +37,4 @@ Interactive mode is not a second runtime. Each typed prompt uses the same `creat
 
 ## Why It Matters
 
-The user can start with no ceremony, keep the same terminal open, and still get durable chat history under `.agent-world/chats`. The implementation keeps that convenience inside the local CLI instead of adding another product surface.
+The user can start with no ceremony, keep the same terminal open, and still get durable chat history under `.agent-cli/chats`. The implementation keeps that convenience inside the local CLI instead of adding another product surface.

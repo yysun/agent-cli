@@ -11,7 +11,6 @@
  *
  * Recent changes:
  * - 2026-05-29: Restricted live e2e provider selection to Gemini.
- * - 2026-05-26: Moved live runtime fixture setup from world.json to environment defaults.
  * - 2026-05-07: Switched e2e coverage from a mocked runtime to live LLM-backed turns.
  * - 2026-05-07: Made `test:e2e` require a usable live provider and moved deterministic CLI checks to unit tests.
  */
@@ -232,8 +231,8 @@ describe('agent-cli CLI', () => {
 
     expect(assistantText.length).toBeGreaterThan(0);
 
-    const current = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
-    const chatFilePath = path.join(rootPath, '.agent-world', 'chats', current.chatId, 'messages.jsonl');
+    const current = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
+    const chatFilePath = path.join(rootPath, '.agent-cli', 'chats', current.chatId, 'messages.jsonl');
     const chatMessages = await readJsonl(chatFilePath);
     const rawChatFile = await readFile(chatFilePath, 'utf8');
 
@@ -277,8 +276,8 @@ describe('agent-cli CLI', () => {
 
     expect(extractAssistantTextFromCliStdout(io.getStdout()).length).toBeGreaterThan(0);
 
-    const current = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
-    const chatMessages = await readJsonl(path.join(rootPath, '.agent-world', 'chats', current.chatId, 'messages.jsonl'));
+    const current = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
+    const chatMessages = await readJsonl(path.join(rootPath, '.agent-cli', 'chats', current.chatId, 'messages.jsonl'));
     const loadSkillMessage = chatMessages.find(
       /** @param {{ role?: string, tool_calls?: Array<{ function?: { name?: string, arguments?: string } }> }} message */
       (message) => message.role === 'assistant'
@@ -308,13 +307,13 @@ describe('agent-cli CLI', () => {
       ['--new-chat', 'Say hello briefly.'],
       /** @type {import('../../cli/src/turn-executor.js').CliIo} */(createIoCapture()),
     );
-    const firstCurrent = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
+    const firstCurrent = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
 
     const secondIo = /** @type {import('../../cli/src/turn-executor.js').CliIo} */ (createIoCapture());
     await main(['Now say goodbye briefly.'], secondIo);
 
-    const secondCurrent = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
-    const chatMessages = await readJsonl(path.join(rootPath, '.agent-world', 'chats', secondCurrent.chatId, 'messages.jsonl'));
+    const secondCurrent = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
+    const chatMessages = await readJsonl(path.join(rootPath, '.agent-cli', 'chats', secondCurrent.chatId, 'messages.jsonl'));
     const secondAssistantText = extractAssistantTextFromCliStdout(secondIo.getStdout());
     const userMessages = chatMessages
       .filter(
@@ -346,8 +345,8 @@ describe('agent-cli CLI', () => {
 
     await main(['Say that a new chat was started.'], io);
 
-    const current = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
-    const chatMessages = await readJsonl(path.join(rootPath, '.agent-world', 'chats', current.chatId, 'messages.jsonl'));
+    const current = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
+    const chatMessages = await readJsonl(path.join(rootPath, '.agent-cli', 'chats', current.chatId, 'messages.jsonl'));
     const assistantText = extractAssistantTextFromCliStdout(io.getStdout());
 
     expect(assistantText.length).toBeGreaterThan(0);

@@ -14,7 +14,6 @@
  * - 2026-05-26: Asserted generated initial `.env.example` exactly matches the checked-in example.
  * - 2026-05-26: Added coverage for omitting empty startup skill scopes.
  * - 2026-05-26: Added `.env` and startup coverage for opt-in global skill loading.
- * - 2026-05-26: Removed world and agent selection tests after flattening storage.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -87,8 +86,8 @@ const verboseToolPairExamples = [
   },
   {
     name: 'load_skill',
-    arguments: JSON.stringify({ skill_id: 'agent-world-skill' }),
-    result: '<skill_context id="agent-world-skill">Loaded</skill_context>',
+    arguments: JSON.stringify({ skill_id: 'example-skill' }),
+    result: '<skill_context id="example-skill">Loaded</skill_context>',
   },
   {
     name: 'path_exists',
@@ -316,7 +315,7 @@ describe('agent-cli entrypoint', () => {
     }));
     const { main } = await loadCliModule(undefined, { runtimeClient: { runChatTurn } });
     const workspaceArgs = ['--workspace', rootPath, '--stream-off'];
-    const chatRoot = path.join(rootPath, '.agent-world', 'chats');
+    const chatRoot = path.join(rootPath, '.agent-cli', 'chats');
     const currentPath = path.join(chatRoot, 'current.json');
 
     const firstRun = createIoCapture();
@@ -461,9 +460,9 @@ describe('agent-cli entrypoint', () => {
       'LLM turn paused with unresolved tool calls: ask_user_input. Host must handle these tool calls before completing the turn.',
     );
 
-    const current = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
+    const current = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
     const persisted = (await readFile(
-      path.join(rootPath, '.agent-world', 'chats', current.chatId, 'messages.jsonl'),
+      path.join(rootPath, '.agent-cli', 'chats', current.chatId, 'messages.jsonl'),
       'utf8',
     )).split(/\r?\n/u).filter(Boolean).map((line) => JSON.parse(line));
 
@@ -570,7 +569,7 @@ describe('agent-cli entrypoint', () => {
     const io = createIoCapture();
     await main(['--verbose', 'hello'], io);
 
-    const chatRoot = path.join(rootPath, '.agent-world', 'chats');
+    const chatRoot = path.join(rootPath, '.agent-cli', 'chats');
     const chatIds = (await readdir(chatRoot)).filter((entry) => entry !== 'current.json');
     const events = (await readFile(path.join(chatRoot, chatIds[0], 'events.jsonl'), 'utf8'))
       .trim()
@@ -660,7 +659,7 @@ describe('agent-cli entrypoint', () => {
           questions: [{
             header: 'Workflow',
             id: 'workflow',
-            question: 'Select exactly one Agent World workflow pattern to initialize:',
+            question: 'Select exactly one workflow pattern to initialize:',
             options: [
               { id: 'linear', label: 'linear' },
               { id: 'router', label: 'router' },
@@ -696,7 +695,7 @@ describe('agent-cli entrypoint', () => {
 
     expect(io.getStdout()).not.toContain('Please select one workflow pattern.');
     expect(io.getStdout()).not.toContain('assistant needs input:');
-    expect(io.getStdout()).toContain('Select exactly one Agent World workflow pattern to initialize:');
+    expect(io.getStdout()).toContain('Select exactly one workflow pattern to initialize:');
     expect(io.getStdout()).toContain('9. single-agent');
   });
 
@@ -710,7 +709,7 @@ describe('agent-cli entrypoint', () => {
       onToolCall?.({
         id: 'tool-1',
         name: 'load_skill',
-        arguments: '{"skill_id":"agent-world-skill"}',
+        arguments: '{"skill_id":"example-skill"}',
       });
       onToolResult?.({
         id: 'tool-1',
@@ -737,7 +736,7 @@ describe('agent-cli entrypoint', () => {
     await main(['--verbose', 'hello'], io);
 
     expect(io.getStdout()).toBe('...\r\u001b[2K   \r\u001b[2K...\r\u001b[2K   \r\u001b[2K');
-    expect(io.getStderr()).toContain('\u001b[90m\n  ↳ load_skill {"skill_id":"agent-world-skill"}\u001b[0m');
+    expect(io.getStderr()).toContain('\u001b[90m\n  ↳ load_skill {"skill_id":"example-skill"}\u001b[0m');
     expect(io.getStderr()).toContain('\u001b[90m\n  ✓ load_skill 7ms · Loaded\n\u001b[0m');
   });
 
@@ -751,7 +750,7 @@ describe('agent-cli entrypoint', () => {
       onToolCall?.({
         id: 'tool-1',
         name: 'load_skill',
-        arguments: '{"skill_id":"agent-world-skill"}',
+        arguments: '{"skill_id":"example-skill"}',
       });
       onToolResult?.({
         id: 'tool-1',
@@ -787,7 +786,7 @@ describe('agent-cli entrypoint', () => {
     });
 
     const output = chunks.join('');
-    const callIndex = output.indexOf('↳ load_skill {"skill_id":"agent-world-skill"}');
+    const callIndex = output.indexOf('↳ load_skill {"skill_id":"example-skill"}');
     const resultIndex = output.indexOf('✓ load_skill 7ms · Loaded');
     expect(callIndex).toBeGreaterThanOrEqual(0);
     expect(resultIndex).toBeGreaterThan(callIndex);
@@ -997,7 +996,7 @@ describe('agent-cli entrypoint', () => {
       onToolCall?.({
         id: 'tool-1',
         name: 'load_skill',
-        arguments: '{"skill_id":"agent-world-skill"}',
+        arguments: '{"skill_id":"example-skill"}',
       });
       await new Promise((resolve) => {
         setTimeout(resolve, 320);
@@ -1047,7 +1046,7 @@ describe('agent-cli entrypoint', () => {
       onToolCall?.({
         id: 'tool-1',
         name: 'load_skill',
-        arguments: '{"skill_id":"agent-world-skill"}',
+        arguments: '{"skill_id":"example-skill"}',
       });
       await new Promise((resolve) => {
         setTimeout(resolve, 320);
@@ -1099,12 +1098,12 @@ describe('agent-cli entrypoint', () => {
       onToolCall?.({
         id: 'skill-1',
         name: 'load_skill',
-        arguments: '{"skill_id":"agent-world-skill"}',
+        arguments: '{"skill_id":"example-skill"}',
       });
       onToolResult?.({
         id: 'skill-1',
         name: 'load_skill',
-        result: '<skill_context id="agent-world-skill">Loaded</skill_context>',
+        result: '<skill_context id="example-skill">Loaded</skill_context>',
         durationMs: 4,
       });
       onToolCall?.({
@@ -1142,7 +1141,7 @@ describe('agent-cli entrypoint', () => {
     await main(['--verbose', '--stream-off', 'hello'], io);
 
     expect(io.getStderr()).toContain('✓ model.response stopKind=tool_use · finish_reason=tool_calls');
-    expect(io.getStderr()).toContain('↳ load_skill {"skill_id":"agent-world-skill"}');
+    expect(io.getStderr()).toContain('↳ load_skill {"skill_id":"example-skill"}');
     expect(io.getStderr()).toContain('✓ load_skill 4ms');
     expect(io.getStderr()).toContain('↳ read_file README.md');
     expect(io.getStderr()).toContain('✓ read_file 3ms');
@@ -1174,7 +1173,7 @@ describe('agent-cli entrypoint', () => {
       onToolCall?.({
         id: 'tool-1',
         name: 'load_skill',
-        arguments: '{"skill_id":"agent-world-skill"}',
+        arguments: '{"skill_id":"example-skill"}',
       });
       observed.toolCall = true;
       onToolResult?.({
@@ -1262,7 +1261,7 @@ describe('agent-cli entrypoint', () => {
       onToolCall?.({
         id: 'tool-1',
         name: 'load_skill',
-        arguments: '{"skill_id":"agent-world-skill"}',
+        arguments: '{"skill_id":"example-skill"}',
       });
       onToolResult?.({
         id: 'tool-1',
@@ -1305,7 +1304,7 @@ describe('agent-cli entrypoint', () => {
     await main(['--verbose', 'hello'], io);
 
     const output = chunks.join('');
-    expect(output).toContain('before\u001b[90m\n\n  ↳ load_skill {"skill_id":"agent-world-skill"}');
+    expect(output).toContain('before\u001b[90m\n\n  ↳ load_skill {"skill_id":"example-skill"}');
     expect(output).toContain('✓ load_skill 4ms · Loaded\n\u001b[0m\nafter');
   });
 
@@ -1511,10 +1510,10 @@ describe('agent-cli entrypoint', () => {
 
     await main(['--workspace', rootPath, '--new-chat', 'hello'], createIoCapture());
 
-    expect(await readdir(path.join(rootPath, '.agent-world'))).toEqual(
+    expect(await readdir(path.join(rootPath, '.agent-cli'))).toEqual(
       expect.arrayContaining(['chats', 'skills']),
     );
-    await expect(readdir(path.join(cwdRoot, '.agent-world'))).rejects.toThrow();
+    await expect(readdir(path.join(cwdRoot, '.agent-cli'))).rejects.toThrow();
   });
 
   it('starts interactive mode when no message is provided', async () => {
@@ -1676,16 +1675,16 @@ describe('agent-cli entrypoint', () => {
 
     await main([], io, { interactivePrompt });
 
-    const chatDirectories = (await readdir(path.join(rootPath, '.agent-world', 'chats'), { withFileTypes: true }))
+    const chatDirectories = (await readdir(path.join(rootPath, '.agent-cli', 'chats'), { withFileTypes: true }))
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name);
-    const current = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
+    const current = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
     const messagesFile = await readFile(
-      path.join(rootPath, '.agent-world', 'chats', current.chatId, 'messages.jsonl'),
+      path.join(rootPath, '.agent-cli', 'chats', current.chatId, 'messages.jsonl'),
       'utf8',
     );
     const eventsFile = await readFile(
-      path.join(rootPath, '.agent-world', 'chats', current.chatId, 'events.jsonl'),
+      path.join(rootPath, '.agent-cli', 'chats', current.chatId, 'events.jsonl'),
       'utf8',
     );
 
@@ -1748,9 +1747,9 @@ describe('agent-cli entrypoint', () => {
       name: 'project-skill',
       description: 'Project skill.',
     });
-    await mkdir(path.join(homeRoot, '.agent-world', 'skills', 'user-tool'), { recursive: true });
+    await mkdir(path.join(homeRoot, '.agent-cli', 'skills', 'user-tool'), { recursive: true });
     await writeFile(
-      path.join(homeRoot, '.agent-world', 'skills', 'user-tool', 'SKILL.md'),
+      path.join(homeRoot, '.agent-cli', 'skills', 'user-tool', 'SKILL.md'),
       ['---', 'name: user-skill', 'description: User skill.', '---', '', '# User', ''].join('\n'),
       'utf8',
     );
@@ -1799,127 +1798,6 @@ describe('agent-cli entrypoint', () => {
 
     expect(io.getStderr()).toContain('Runtime: provider=azure, model=gpt-5-enterprise');
     expect(process.exitCode).toBe(1);
-
-    process.exitCode = originalExitCode;
-  });
-
-  it('logs workflow and agents from workspace world json on startup', async () => {
-    applyMinimalRuntimeEnvironment();
-
-    const rootPath = await createTestRoot();
-    rootsToClean.push(rootPath);
-    await writeSystemPrompt(rootPath, 'Prompt');
-    await mkdir(path.join(rootPath, '.agent-world'), { recursive: true });
-    await writeFile(
-      path.join(rootPath, '.agent-world', 'world.json'),
-      JSON.stringify({
-        world: {
-          id: 'demo',
-          name: 'Demo World',
-        },
-        workflow: {
-          type: 'sequential-pipeline',
-          entry: 'planner',
-          entryAgent: 'planner',
-          nodes: {
-            planner: {
-              agent: 'planner',
-            },
-            reviewer: {
-              agent: 'reviewer',
-              requires: ['planner'],
-            },
-            executor: {
-              agent: 'executor',
-              requires: ['reviewer'],
-            },
-          },
-          edges: {
-            planner: ['reviewer'],
-            reviewer: ['executor'],
-            executor: [],
-          },
-        },
-        agents: {
-          planner: {
-            name: 'Planner',
-            role: 'planning',
-            promptPath: 'prompts/planner.md',
-          },
-          reviewer: {
-            name: 'Reviewer',
-            promptPath: 'prompts/reviewer.md',
-          },
-          executor: {
-            role: 'executor',
-            promptPath: 'prompts/executor.md',
-          },
-        },
-      }, null, 2),
-      'utf8',
-    );
-
-    const { runCli } = await loadCliModule(rootPath, {
-      runtimeClient: {
-        runChatTurn: vi.fn().mockRejectedValue(new Error('Synthetic turn failure')),
-      },
-    });
-    const io = createIoCapture();
-    const originalExitCode = process.exitCode;
-
-    process.exitCode = undefined;
-    await runCli(['hello'], io);
-
-    expect(io.getStderr()).toContain('Agent world:');
-    expect(io.getStderr()).toContain('  workflow: sequential-pipeline');
-    expect(io.getStderr()).toContain('  agents: planner, reviewer, executor');
-    expect(process.exitCode).toBe(1);
-
-    process.exitCode = originalExitCode;
-  });
-
-  it('loads workspace world json without schema validation', async () => {
-    applyMinimalRuntimeEnvironment();
-
-    const rootPath = await createTestRoot();
-    rootsToClean.push(rootPath);
-    await writeSystemPrompt(rootPath, 'Prompt');
-    await mkdir(path.join(rootPath, '.agent-world'), { recursive: true });
-    await writeFile(
-      path.join(rootPath, '.agent-world', 'world.json'),
-      JSON.stringify({
-        workflow: {
-          type: 'broadcast',
-        },
-        agents: [],
-        extra: {
-          arbitraryMetadata: true,
-        },
-      }, null, 2),
-      'utf8',
-    );
-
-    const runChatTurn = vi.fn().mockResolvedValue({
-      assistantText: 'continued',
-      messages: [],
-    });
-    const { runCli } = await loadCliModule(rootPath, {
-      runtimeClient: {
-        runChatTurn,
-      },
-    });
-    const io = createIoCapture();
-    const originalExitCode = process.exitCode;
-
-    process.exitCode = undefined;
-    await runCli(['hello'], io);
-
-    expect(io.getStdout()).toBe('');
-    expect(io.getStderr()).toContain('Agent world:');
-    expect(io.getStderr()).toContain('  workflow: broadcast');
-    expect(io.getStderr()).toContain('  agents: (none)');
-    expect(runChatTurn).toHaveBeenCalledOnce();
-    expect(process.exitCode).toBeUndefined();
 
     process.exitCode = originalExitCode;
   });
@@ -1988,10 +1866,10 @@ describe('agent-cli entrypoint', () => {
     expect(process.env.AGENT_CLI_WEB_SEARCH).toBe('medium');
     expect(process.env.AGENT_CLI_GLOBAL_SKILLS).toBe('true');
     expect(startupText()).toBe(`Agent CLI starting in ${rootPath}`);
-    expect(await readdir(path.join(rootPath, '.agent-world'))).toEqual(
+    expect(await readdir(path.join(rootPath, '.agent-cli'))).toEqual(
       expect.arrayContaining(['chats', 'skills']),
     );
-    await expect(readdir(path.join(cwdRoot, '.agent-world'))).rejects.toThrow();
+    await expect(readdir(path.join(cwdRoot, '.agent-cli'))).rejects.toThrow();
 
     const { main: missingEnvMain } = await loadCliModule(cwdRoot);
     await missingEnvMain(['--workspace', emptyWorkspaceRoot, '--help'], createIoCapture());

@@ -11,10 +11,8 @@
  *
  * Recent changes:
  * - 2026-05-27: Delegated startup runtime selection to core runtime so the CLI stays a UI shell.
- * - 2026-05-27: Printed optional `.agent-world/world.json` workflow and agents on startup.
  * - 2026-05-26: Renamed chat persistence import to chat-store.
  * - 2026-05-26: Omit empty skill scopes from verbose startup diagnostics.
- * - 2026-05-26: Removed world, agent selection, and persisted `agent.json` runtime config.
  * - 2026-05-26: Removed remote relay hosting and kept `agent-cli` as the sole CLI surface.
  * - 2026-05-23: Uses shared core workspace environment preparation across CLI surfaces.
  * - 2026-06-02: Removed legacy workspace root selectors.
@@ -29,11 +27,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizeAgentConfig } from '../../core/agent-config.js';
 import { resolveRuntimeSelection } from '../../core/agent-runtime.js';
 import {
-  type AgentWorldStartupSummary,
-  agentWorldStartupText,
-  loadAgentWorldStartupSummary,
-} from '../../core/agent-world-config.js';
-import {
   flattenSkillInventoryByPrecedence,
   loadSkillInventoryByScope,
   loadWorkspaceSystemPrompt,
@@ -42,7 +35,7 @@ import {
   WORKSPACE_ROOT,
 } from '../../core/paths.js';
 import { prepareWorkspaceEnvironment } from '../../core/workspace-environment.js';
-import { ensureWorkspaceWorld } from '../../core/workspace-store.js';
+import { ensureWorkspaceStorage } from '../../core/workspace-store.js';
 import {
   clearPersistedChatEvents,
   createPersistedChat,
@@ -195,7 +188,6 @@ export function startupText(
   cwd = WORKSPACE_ROOT,
   runtimeSettings?: { provider: string; model: string },
   scopedSkills?: SkillScopesForStartup,
-  agentWorldSummary?: AgentWorldStartupSummary | null,
 ): string {
   const lines = [
     `Agent CLI starting in ${cwd}`,
@@ -213,11 +205,6 @@ export function startupText(
     }
   }
 
-  const worldText = agentWorldStartupText(agentWorldSummary ?? null);
-  if (worldText) {
-    lines.push(worldText);
-  }
-
   return lines.join('\n');
 }
 
@@ -228,11 +215,6 @@ export function runtimeSelectionText(runtimeSettings: { provider: string; model:
 type SkillScopesForStartup = {
   user: Array<{ skillId: string }>;
   project: Array<{ skillId: string }>;
-};
-
-type AgentWorldStartupLoad = {
-  summary: AgentWorldStartupSummary | null;
-  warning: string;
 };
 
 function formatSkillIds(skills: Array<{ skillId: string }>): string {
@@ -260,25 +242,6 @@ function createDefaultInteractivePrompt(): InteractivePrompt {
     input: process.stdin,
     output: process.stdout,
   });
-}
-
-async function loadAgentWorldStartupForCli(): Promise<AgentWorldStartupLoad> {
-  try {
-    return {
-      summary: await loadAgentWorldStartupSummary(),
-      warning: '',
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!message.startsWith('Invalid Agent World config:')) {
-      throw error;
-    }
-
-    return {
-      summary: null,
-      warning: message,
-    };
-  }
 }
 
 export function isCliEntrypoint(
@@ -670,7 +633,7 @@ export async function main(
     message,
   } = parseArguments(argv);
   prepareWorkspaceEnvironment(workspaceRoot);
-  await ensureWorkspaceWorld();
+  await ensureWorkspaceStorage();
 
   if (help) {
     io.stdout.write(`${usageText()}\n`);
@@ -686,10 +649,9 @@ export async function main(
   });
   const effectiveStreamOff = streamOff || agentConfig.stream === false;
 
-  const [workspaceSystemPrompt, scopedSkillInventory, agentWorldStartup] = await Promise.all([
+  const [workspaceSystemPrompt, scopedSkillInventory] = await Promise.all([
     loadWorkspaceSystemPrompt(),
     loadSkillInventoryByScope(),
-    loadAgentWorldStartupForCli(),
   ]);
   const chat = chatId !== undefined
     ? await loadChatById(chatId)
@@ -699,17 +661,12 @@ export async function main(
     stderr.write(`chat_id=${chat.id}\n`);
   }
   const skillInventory = flattenSkillInventoryByPrecedence(scopedSkillInventory);
-  if (agentWorldStartup.warning) {
-    stderr.write(`${agentWorldStartup.warning.trim()}\n`);
-  }
-
   if (options.startupDiagnostics) {
     stderr.write(
       `${startupText(
         WORKSPACE_ROOT,
         resolveRuntimeSelection(process.env, agentConfig),
         scopedSkillInventory,
-        agentWorldStartup.summary,
       )}\n`,
     );
   }
@@ -762,7 +719,7 @@ export async function runCli(
   try {
     const parsed = parseArguments(argv);
     prepareWorkspaceEnvironment(parsed.workspaceRoot);
-    await ensureWorkspaceWorld();
+    await ensureWorkspaceStorage();
 
     await main(argv, io, { startupDiagnostics: !parsed.help });
   } catch (error) {

@@ -37,12 +37,14 @@ The repo checks the kept product surfaces: CLI, core runtime/config/storage, ski
 - `agent-config.test.js` checks runtime normalization and environment-backed defaults.
 - `agent-files.test.js` checks `AGENTS.md`, workspace skills, opt-in global skills, and skill inventory messages.
 - `paths.test.js` checks workspace root and path constants.
-- `chat-store.test.js` checks `.agent-world/chats` persistence, current chat selection, stream trace files, and the rule that `.agent-world` is created under the resolved workspace.
+- `chat-store.test.js` checks `.agent-cli/chats` persistence, current chat selection, stream trace files, and the rule that `.agent-cli` is created under the resolved workspace.
 - `agent-runtime.test.js` checks provider validation, `llm-runtime` handoff, tool-call handling, and cleanup.
 
 ## E2E Coverage
 
 `live-turn-progress.e2e.test.js` and `plain-final-reply.e2e.test.js` run the built CLI against a local scripted provider. They check stderr progress, stdout replies, and persisted history without live model calls.
+
+`workspace-storage.e2e.test.js` checks that a fresh workspace ignores older data, loads current skills, and resumes a saved chat using the local fixture.
 
 `agent-cli.e2e.test.js` uses a live provider and requires `GOOGLE_API_KEY`.
 

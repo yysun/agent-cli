@@ -10,7 +10,7 @@ source_paths:
   - "core/paths.ts"
   - "core/workspace-environment.ts"
   - ".docs/done/2026/05/26/global-skills-env.md"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Prompt And Skill Loading
@@ -28,11 +28,11 @@ There are two prompt sources:
 
 ## Skill Discovery
 
-Workspace skills always load from `.agent-world/skills/**/SKILL.md` under the selected workspace. The walk is deterministic and only skills with usable frontmatter `name` values are included.
+Workspace skills always load from `.agent-cli/skills/**/SKILL.md` under the selected workspace. The walk is deterministic and only skills with usable frontmatter `name` values are included.
 
 Global skills are opt-in. Set `AGENT_CLI_GLOBAL_SKILLS=true` to also load:
 
-- `~/.agent-world/skills`
+- `~/.agent-cli/skills`
 - `~/.agents/skills`
 
 Missing global directories are non-fatal. Workspace skills have higher precedence than global skills when skill ids collide.

@@ -238,22 +238,20 @@ var USER_SKILLS_ROOT = "";
 var AGENTS_SKILLS_ROOT = "";
 var GLOBAL_SKILLS_ROOTS = [];
 var SKILLS_ROOT = "";
-var AGENT_WORLD_ROOT = "";
-var AGENT_WORLD_CONFIG_PATH = "";
-var AGENT_WORLD_CHATS_ROOT = "";
+var STORAGE_ROOT = "";
+var CHATS_ROOT = "";
 var CURRENT_CHAT_PATH = "";
 function configureWorkspaceRoot(workspaceRoot) {
   WORKSPACE_ROOT = resolveWorkspaceRoot(workspaceRoot);
   REPO_ROOT = WORKSPACE_ROOT;
   SYSTEM_PROMPT_PATH = path.join(WORKSPACE_ROOT, "AGENTS.md");
-  USER_SKILLS_ROOT = path.join(os.homedir(), ".agent-world", "skills");
+  USER_SKILLS_ROOT = path.join(os.homedir(), ".agent-cli", "skills");
   AGENTS_SKILLS_ROOT = path.join(os.homedir(), ".agents", "skills");
   GLOBAL_SKILLS_ROOTS = [USER_SKILLS_ROOT, AGENTS_SKILLS_ROOT];
-  AGENT_WORLD_ROOT = path.join(WORKSPACE_ROOT, ".agent-world");
-  AGENT_WORLD_CONFIG_PATH = path.join(AGENT_WORLD_ROOT, "world.json");
-  SKILLS_ROOT = path.join(AGENT_WORLD_ROOT, "skills");
-  AGENT_WORLD_CHATS_ROOT = path.join(AGENT_WORLD_ROOT, "chats");
-  CURRENT_CHAT_PATH = path.join(AGENT_WORLD_CHATS_ROOT, "current.json");
+  STORAGE_ROOT = path.join(WORKSPACE_ROOT, ".agent-cli");
+  SKILLS_ROOT = path.join(STORAGE_ROOT, "skills");
+  CHATS_ROOT = path.join(STORAGE_ROOT, "chats");
+  CURRENT_CHAT_PATH = path.join(CHATS_ROOT, "current.json");
   return WORKSPACE_ROOT;
 }
 configureWorkspaceRoot();
@@ -265,7 +263,7 @@ function assertSafeChatId(chatId) {
   if (normalizedChatId.includes("/") || normalizedChatId.includes("\\") || normalizedChatId.includes("\0") || normalizedChatId === "." || normalizedChatId === "..") {
     throw new Error(`Invalid chat ID: ${normalizedChatId}`);
   }
-  const chatsRoot = path.resolve(AGENT_WORLD_CHATS_ROOT);
+  const chatsRoot = path.resolve(CHATS_ROOT);
   const relativePath = path.relative(chatsRoot, path.resolve(chatsRoot, normalizedChatId));
   const relativeSegments = relativePath ? relativePath.split(path.sep) : [];
   if (relativeSegments.length !== 1 || relativeSegments[0] !== normalizedChatId) {
@@ -281,39 +279,35 @@ function isSafeChatId(chatId) {
     return false;
   }
 }
-function buildWorldChatDirectoryPath(chatId) {
-  return path.join(AGENT_WORLD_CHATS_ROOT, assertSafeChatId(chatId));
+function buildChatDirectoryPath(chatId) {
+  return path.join(CHATS_ROOT, assertSafeChatId(chatId));
 }
-function buildWorldChatMetadataPath(chatId) {
-  return path.join(buildWorldChatDirectoryPath(chatId), "chat.json");
+function buildChatMetadataPath(chatId) {
+  return path.join(buildChatDirectoryPath(chatId), "chat.json");
 }
-function buildWorldChatMessagesPath(chatId) {
-  return path.join(buildWorldChatDirectoryPath(chatId), "messages.jsonl");
+function buildChatMessagesPath(chatId) {
+  return path.join(buildChatDirectoryPath(chatId), "messages.jsonl");
 }
-function buildWorldChatSummaryPath(chatId) {
-  return path.join(buildWorldChatDirectoryPath(chatId), "summary.md");
+function buildChatSummaryPath(chatId) {
+  return path.join(buildChatDirectoryPath(chatId), "summary.md");
 }
-function buildWorldChatEventsPath(chatId) {
-  return path.join(buildWorldChatDirectoryPath(chatId), "events.jsonl");
+function buildChatEventsPath(chatId) {
+  return path.join(buildChatDirectoryPath(chatId), "events.jsonl");
 }
 
 // core/workspace-store.ts
 import { promises as fs } from "node:fs";
 async function ensureWorkspaceStorage() {
   await Promise.all([
-    fs.mkdir(AGENT_WORLD_ROOT, { recursive: true }),
-    fs.mkdir(AGENT_WORLD_CHATS_ROOT, { recursive: true }),
+    fs.mkdir(CHATS_ROOT, { recursive: true }),
     fs.mkdir(SKILLS_ROOT, { recursive: true })
   ]);
   return {
     workspaceRoot: WORKSPACE_ROOT,
-    storageRoot: AGENT_WORLD_ROOT,
-    chatsRoot: AGENT_WORLD_CHATS_ROOT,
+    storageRoot: STORAGE_ROOT,
+    chatsRoot: CHATS_ROOT,
     skillsRoot: SKILLS_ROOT
   };
-}
-async function ensureWorkspaceWorld() {
-  return ensureWorkspaceStorage();
 }
 
 // core/agent-files.ts
@@ -459,7 +453,7 @@ async function loadGlobalSkillInventory(skillRoots) {
   return scopedSkills.flat();
 }
 async function loadSkillInventoryByScope() {
-  await ensureWorkspaceWorld();
+  await ensureWorkspaceStorage();
   return {
     user: isGlobalSkillLoadingEnabled() ? await loadGlobalSkillInventory(GLOBAL_SKILLS_ROOTS) : [],
     project: await loadSkillInventoryFromRoot(SKILLS_ROOT, "project")
@@ -1354,105 +1348,8 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
   }
 }
 
-// core/agent-world-config.ts
-import { promises as fs3 } from "node:fs";
-function isRecord2(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-function normalizeScalarText(value) {
-  if (typeof value === "string") {
-    return value.trim();
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  return "";
-}
-function formatStructuredValue(value) {
-  const scalarText = normalizeScalarText(value);
-  if (scalarText) {
-    return scalarText;
-  }
-  if (Array.isArray(value)) {
-    return value.map(formatStructuredValue).filter(Boolean).join(", ");
-  }
-  if (!isRecord2(value)) {
-    return "";
-  }
-  for (const key of ["pattern", "type", "entry", "entryAgent", "name", "id", "mode"]) {
-    const text = normalizeScalarText(value[key]);
-    if (text) {
-      return text;
-    }
-  }
-  return Object.keys(value).sort((left, right) => left.localeCompare(right)).join(", ");
-}
-function extractWorkflowLabel(config) {
-  return formatStructuredValue(config.workflow ?? config.workflowPattern ?? config.pattern);
-}
-function extractAgentLabel(value, fallbackLabel = "") {
-  const scalarText = normalizeScalarText(value);
-  if (scalarText) {
-    return scalarText;
-  }
-  if (!isRecord2(value)) {
-    return fallbackLabel;
-  }
-  for (const key of ["id", "name", "agent", "role"]) {
-    const text = normalizeScalarText(value[key]);
-    if (text) {
-      return text;
-    }
-  }
-  return fallbackLabel;
-}
-function extractAgentLabels(config) {
-  const agents = config.agents;
-  if (Array.isArray(agents)) {
-    return agents.map((agent) => extractAgentLabel(agent)).filter(Boolean);
-  }
-  if (isRecord2(agents)) {
-    return Object.keys(agents).filter(Boolean);
-  }
-  return [];
-}
-async function loadAgentWorldStartupSummary() {
-  let content = "";
-  try {
-    content = await fs3.readFile(AGENT_WORLD_CONFIG_PATH, "utf8");
-  } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
-      return null;
-    }
-    throw error;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(content);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Invalid Agent World config: ${AGENT_WORLD_CONFIG_PATH}: ${message}`);
-  }
-  const config = isRecord2(parsed) ? parsed : {};
-  return {
-    filePath: AGENT_WORLD_CONFIG_PATH,
-    workflow: extractWorkflowLabel(config),
-    agents: extractAgentLabels(config)
-  };
-}
-function agentWorldStartupText(summary) {
-  if (!summary) {
-    return "";
-  }
-  return [
-    "Agent world:",
-    `  workflow: ${summary.workflow || "(not set)"}`,
-    `  agents: ${summary.agents.length > 0 ? summary.agents.join(", ") : "(none)"}`
-  ].join("\n");
-}
-
 // core/workspace-environment.ts
-import fs4 from "node:fs";
+import fs3 from "node:fs";
 import path3 from "node:path";
 import { config as loadDotEnvConfig } from "dotenv";
 var DOTENV_ALLOWED_ENV_KEYS = /* @__PURE__ */ new Set([
@@ -1523,15 +1420,15 @@ function resolveWorkspaceDotEnvPath(workspaceRoot = WORKSPACE_ROOT) {
   return path3.join(workspaceRoot || process.cwd(), ".env");
 }
 function ensureDotEnvExampleFile(dotEnvPath) {
-  if (fs4.existsSync(dotEnvPath)) {
+  if (fs3.existsSync(dotEnvPath)) {
     return;
   }
   const examplePath = path3.join(path3.dirname(dotEnvPath), ".env.example");
-  if (fs4.existsSync(examplePath)) {
+  if (fs3.existsSync(examplePath)) {
     return;
   }
   try {
-    fs4.writeFileSync(examplePath, DOTENV_EXAMPLE_CONTENT, { encoding: "utf8", flag: "wx" });
+    fs3.writeFileSync(examplePath, DOTENV_EXAMPLE_CONTENT, { encoding: "utf8", flag: "wx" });
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") {
       return;
@@ -1590,7 +1487,7 @@ function prepareWorkspaceEnvironment(workspaceRoot, options = {}) {
 
 // core/chat-store.ts
 import { randomUUID } from "node:crypto";
-import { promises as fs5 } from "node:fs";
+import { promises as fs4 } from "node:fs";
 import path4 from "node:path";
 function createChatId(now = /* @__PURE__ */ new Date()) {
   const timestamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
@@ -1649,18 +1546,18 @@ async function writeJsonAtomic(filePath, value) {
   const directoryPath = path4.dirname(filePath);
   const fileName = path4.basename(filePath);
   const temporaryPath = path4.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
-  await fs5.mkdir(directoryPath, { recursive: true });
-  await fs5.writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}
+  await fs4.mkdir(directoryPath, { recursive: true });
+  await fs4.writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}
 `, "utf8");
-  await fs5.rename(temporaryPath, filePath);
+  await fs4.rename(temporaryPath, filePath);
 }
 async function writeTextAtomic(filePath, text) {
   const directoryPath = path4.dirname(filePath);
   const fileName = path4.basename(filePath);
   const temporaryPath = path4.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
-  await fs5.mkdir(directoryPath, { recursive: true });
-  await fs5.writeFile(temporaryPath, text, "utf8");
-  await fs5.rename(temporaryPath, filePath);
+  await fs4.mkdir(directoryPath, { recursive: true });
+  await fs4.writeFile(temporaryPath, text, "utf8");
+  await fs4.rename(temporaryPath, filePath);
 }
 async function writeJsonlAtomic(filePath, values) {
   const serialized = values.length > 0 ? `${values.map((value) => JSON.stringify(value)).join("\n")}
@@ -1671,14 +1568,14 @@ async function appendJsonl(filePath, values) {
   if (!Array.isArray(values) || values.length === 0) {
     return;
   }
-  await fs5.mkdir(path4.dirname(filePath), { recursive: true });
+  await fs4.mkdir(path4.dirname(filePath), { recursive: true });
   const serialized = `${values.map((value) => JSON.stringify(value)).join("\n")}
 `;
-  await fs5.appendFile(filePath, serialized, "utf8");
+  await fs4.appendFile(filePath, serialized, "utf8");
 }
 async function readJsonIfPresent(filePath) {
   try {
-    return JSON.parse(await fs5.readFile(filePath, "utf8"));
+    return JSON.parse(await fs4.readFile(filePath, "utf8"));
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
       return null;
@@ -1688,7 +1585,7 @@ async function readJsonIfPresent(filePath) {
 }
 async function pathExists(filePath) {
   try {
-    await fs5.access(filePath);
+    await fs4.access(filePath);
     return true;
   } catch {
     return false;
@@ -1703,7 +1600,7 @@ async function ensureTextFile(filePath, defaultText = "") {
 async function readJsonl(filePath) {
   let rawContent;
   try {
-    rawContent = await fs5.readFile(filePath, "utf8");
+    rawContent = await fs4.readFile(filePath, "utf8");
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
       throw new Error(`Missing chat session file: ${filePath}`);
@@ -1716,10 +1613,6 @@ async function readJsonl(filePath) {
   } catch {
     throw new Error(`Invalid chat session file: ${filePath}`);
   }
-}
-async function ensureChatStorage() {
-  await ensureWorkspaceWorld();
-  await fs5.mkdir(AGENT_WORLD_CHATS_ROOT, { recursive: true });
 }
 function createEmptyChat() {
   const createdAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -1743,7 +1636,7 @@ async function writeCurrentChatId(chatId) {
     updatedAt: (/* @__PURE__ */ new Date()).toISOString()
   });
 }
-async function persistWorldChat(chat) {
+async function persistChat(chat) {
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const messages = chat.messages.map((message) => normalizePersistedMessage(message, now));
   const createdAt = normalizeTimestamp(chat.createdAt, now);
@@ -1758,21 +1651,21 @@ async function persistWorldChat(chat) {
     updatedAt,
     messageCount: messages.length
   };
-  await writeJsonAtomic(buildWorldChatMetadataPath(chat.id), metadata);
-  await writeJsonlAtomic(buildWorldChatMessagesPath(chat.id), messages);
-  await ensureTextFile(buildWorldChatSummaryPath(chat.id));
+  await writeJsonAtomic(buildChatMetadataPath(chat.id), metadata);
+  await writeJsonlAtomic(buildChatMessagesPath(chat.id), messages);
+  await ensureTextFile(buildChatSummaryPath(chat.id));
   return {
     ...metadata,
     messages
   };
 }
-async function loadWorldChatMetadata(chatId) {
-  const metadataPath = buildWorldChatMetadataPath(chatId);
+async function loadChatMetadata(chatId) {
+  const metadataPath = buildChatMetadataPath(chatId);
   let rawContent;
   try {
-    rawContent = await fs5.readFile(metadataPath, "utf8");
+    rawContent = await fs4.readFile(metadataPath, "utf8");
   } catch {
-    throw new Error(`Missing chat session file: ${buildWorldChatMessagesPath(chatId)}`);
+    throw new Error(`Missing chat session file: ${buildChatMessagesPath(chatId)}`);
   }
   try {
     return JSON.parse(rawContent);
@@ -1780,10 +1673,11 @@ async function loadWorldChatMetadata(chatId) {
     throw new Error(`Invalid chat session file: ${metadataPath}`);
   }
 }
-async function loadWorldChatById(chatId) {
+async function loadChatById(chatId) {
   const normalizedChatId = assertSafeChatId(chatId);
-  const metadata = await loadWorldChatMetadata(normalizedChatId);
-  const messages = (await readJsonl(buildWorldChatMessagesPath(normalizedChatId))).map((message) => normalizePersistedMessage(message, (/* @__PURE__ */ new Date()).toISOString()));
+  await ensureWorkspaceStorage();
+  const metadata = await loadChatMetadata(normalizedChatId);
+  const messages = (await readJsonl(buildChatMessagesPath(normalizedChatId))).map((message) => normalizePersistedMessage(message, (/* @__PURE__ */ new Date()).toISOString()));
   return {
     id: String(metadata.id ?? normalizedChatId),
     createdAt: String(metadata.createdAt ?? ""),
@@ -1791,15 +1685,10 @@ async function loadWorldChatById(chatId) {
     messages
   };
 }
-async function loadChatById(chatId) {
-  assertSafeChatId(chatId);
-  await ensureChatStorage();
-  return await loadWorldChatById(chatId);
-}
 async function listPersistedChats() {
-  await ensureChatStorage();
+  await ensureWorkspaceStorage();
   const currentChatId = await readCurrentChatId();
-  const entries = await fs5.readdir(AGENT_WORLD_CHATS_ROOT, { withFileTypes: true });
+  const entries = await fs4.readdir(CHATS_ROOT, { withFileTypes: true });
   const chats = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) {
@@ -1809,7 +1698,7 @@ async function listPersistedChats() {
     if (!chatId) {
       continue;
     }
-    const metadata = await readJsonIfPresent(buildWorldChatMetadataPath(chatId));
+    const metadata = await readJsonIfPresent(buildChatMetadataPath(chatId));
     if (!metadata || typeof metadata !== "object") {
       continue;
     }
@@ -1841,13 +1730,13 @@ async function createPersistedChat(options = {}) {
 }
 async function setCurrentChat(chatId) {
   assertSafeChatId(chatId);
-  await ensureChatStorage();
+  await ensureWorkspaceStorage();
   const chat = await loadChatById(chatId);
   await writeCurrentChatId(chat.id);
   return chat;
 }
 async function loadRequestedChat({ newChat }) {
-  await ensureChatStorage();
+  await ensureWorkspaceStorage();
   if (newChat) {
     return await createPersistedChat();
   }
@@ -1866,8 +1755,8 @@ async function loadRequestedChat({ newChat }) {
 }
 async function persistCompletedChat({ chat, messages, setCurrent = true }) {
   assertSafeChatId(chat?.id);
-  await ensureChatStorage();
-  const persistedChat = await persistWorldChat({
+  await ensureWorkspaceStorage();
+  const persistedChat = await persistChat({
     id: chat.id,
     createdAt: chat.createdAt,
     updatedAt: chat.updatedAt,
@@ -1879,15 +1768,15 @@ async function persistCompletedChat({ chat, messages, setCurrent = true }) {
   return persistedChat;
 }
 async function clearPersistedChatEvents(chat) {
-  await ensureChatStorage();
-  await writeTextAtomic(buildWorldChatEventsPath(chat.id), "");
+  await ensureWorkspaceStorage();
+  await writeTextAtomic(buildChatEventsPath(chat.id), "");
 }
 async function persistStreamTraceEvents({ chat, streamTraceEvents }) {
   if (!Array.isArray(streamTraceEvents) || streamTraceEvents.length === 0) {
     return null;
   }
-  await ensureChatStorage();
-  const eventsPath = buildWorldChatEventsPath(chat.id);
+  await ensureWorkspaceStorage();
+  const eventsPath = buildChatEventsPath(chat.id);
   await appendJsonl(eventsPath, streamTraceEvents.map((event) => ({
     kind: "stream_trace",
     chatId: chat.id,
@@ -1908,11 +1797,11 @@ var HUMAN_INPUT_TOOL_NAME = "ask_user_input";
 function isHumanInputToolName(toolName) {
   return toolName === HUMAN_INPUT_TOOL_NAME;
 }
-function isRecord3(value) {
+function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function parseJsonRecord(value) {
-  if (isRecord3(value)) {
+  if (isRecord2(value)) {
     return value;
   }
   if (typeof value !== "string") {
@@ -1920,7 +1809,7 @@ function parseJsonRecord(value) {
   }
   try {
     const parsed = JSON.parse(value);
-    return isRecord3(parsed) ? parsed : null;
+    return isRecord2(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -1937,7 +1826,7 @@ function sanitizeDisplayText(value) {
   return value.replace(/\s{2,}/g, " ").trim();
 }
 function parseHumanInputOption(value) {
-  if (!isRecord3(value) || !hasOnlyKeys(value, ["id", "label", "description"])) {
+  if (!isRecord2(value) || !hasOnlyKeys(value, ["id", "label", "description"])) {
     return null;
   }
   const id = readRequiredString(value, "id");
@@ -1953,7 +1842,7 @@ function parseHumanInputOption(value) {
   };
 }
 function parseHumanInputQuestion(value, selectionType) {
-  if (!isRecord3(value) || !hasOnlyKeys(value, ["header", "id", "question", "allowOther", "options"])) {
+  if (!isRecord2(value) || !hasOnlyKeys(value, ["header", "id", "question", "allowOther", "options"])) {
     return null;
   }
   const header = readRequiredString(value, "header");
@@ -2125,7 +2014,7 @@ ${formatHumanInputCheckpoint(request, question)}`);
         continue;
       }
       const answer = parseAnswer(question, request.type, preparedSelection.value);
-      if (!isRecord3(answer) || !("error" in answer)) {
+      if (!isRecord2(answer) || !("error" in answer)) {
         answers[question.id] = answer;
         break;
       }
@@ -2207,7 +2096,7 @@ var MAX_COMMAND_WIDTH = 100;
 var MAX_PREVIEW_LINES = 5;
 var MAX_PREVIEW_LINE_WIDTH = 120;
 var MAX_VERBOSE_JSON_WIDTH = 320;
-function isRecord4(value) {
+function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function stringifyCompact(value) {
@@ -2218,7 +2107,7 @@ function stringifyCompact(value) {
   }
 }
 function parseJsonRecord2(value) {
-  if (isRecord4(value)) {
+  if (isRecord3(value)) {
     return value;
   }
   if (typeof value !== "string") {
@@ -2226,7 +2115,7 @@ function parseJsonRecord2(value) {
   }
   try {
     const parsed = JSON.parse(value);
-    return isRecord4(parsed) ? parsed : null;
+    return isRecord3(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -2346,7 +2235,7 @@ function formatFileSize(bytes) {
 }
 function extractMeaningfulLine(value) {
   if (typeof value !== "string") {
-    if (isRecord4(value)) {
+    if (isRecord3(value)) {
       return extractMeaningfulLine(
         readFirstString(value, "message", "error", "stderr", "stdout", "detail", "reason")
       );
@@ -2606,7 +2495,7 @@ function summarizeResolveObjectResult(result, forcedDurationMs) {
     return summarizeGenericToolResult(result, "resolve_object", forcedDurationMs);
   }
   const data = readDataField(result);
-  const matches = Array.isArray(data) ? data.filter(isRecord4) : [];
+  const matches = Array.isArray(data) ? data.filter(isRecord3) : [];
   const first = matches[0];
   const displayName = readFirstString(first ?? null, "displayName");
   const canonicalPath = readFirstString(first ?? null, "canonicalPath");
@@ -2628,7 +2517,7 @@ function summarizeSearchContentResult(result, forcedDurationMs) {
     return summarizeGenericToolResult(result, "search_content", forcedDurationMs);
   }
   const data = readDataField(result);
-  const matches = Array.isArray(data) ? data.filter(isRecord4) : [];
+  const matches = Array.isArray(data) ? data.filter(isRecord3) : [];
   const firstPath = readFirstString(matches[0] ?? null, "path");
   return {
     name: "search_content",
@@ -2647,7 +2536,7 @@ function summarizeListContentResult(result, forcedDurationMs) {
     return summarizeGenericToolResult(result, "list_content", forcedDurationMs);
   }
   const data = readDataField(result);
-  const entries = Array.isArray(data) ? data.filter(isRecord4) : [];
+  const entries = Array.isArray(data) ? data.filter(isRecord3) : [];
   const firstPath = readFirstString(entries[0] ?? null, "path");
   return {
     name: "list_content",
@@ -2688,7 +2577,7 @@ function summarizeAiwContentMutationResult(toolName, result, forcedDurationMs) {
   if (!ok) {
     return summarizeGenericToolResult(result, toolName, forcedDurationMs);
   }
-  const data = isRecord4(record?.data) ? record.data : null;
+  const data = isRecord3(record?.data) ? record.data : null;
   const path6 = readFirstString(data, "path") ?? readFirstString(record, "path");
   const summary = toolName === "delete_content" ? "deleted" : toolName === "create_content" || readFirstBoolean(data, "created") === true ? "created" : "updated";
   return {
@@ -2756,7 +2645,7 @@ function rawFieldLines(record) {
   }).filter((line) => line !== null);
 }
 function formatRawCallPayload(toolName, args) {
-  if (toolName === "shell_cmd" && isRecord4(args)) {
+  if (toolName === "shell_cmd" && isRecord3(args)) {
     const lines = [];
     if (typeof args.command === "string") {
       lines.push(`  command: ${JSON.stringify(args.command)}`);
@@ -2775,7 +2664,7 @@ function formatRawCallPayload(toolName, args) {
     return lines.length > 0 ? `
 ${lines.join("\n")}` : "";
   }
-  if (isRecord4(args)) {
+  if (isRecord3(args)) {
     const lines = rawFieldLines(args);
     return lines.length > 0 ? `
 ${lines.join("\n")}` : "";
@@ -3588,7 +3477,7 @@ function usageText() {
     '  agent-cli --provider google --model gemini-2.5-pro "Summarize this repo"'
   ].join("\n");
 }
-function startupText(cwd = WORKSPACE_ROOT, runtimeSettings, scopedSkills, agentWorldSummary) {
+function startupText(cwd = WORKSPACE_ROOT, runtimeSettings, scopedSkills) {
   const lines = [
     `Agent CLI starting in ${cwd}`
   ];
@@ -3600,10 +3489,6 @@ function startupText(cwd = WORKSPACE_ROOT, runtimeSettings, scopedSkills, agentW
     if (skillText) {
       lines.push(skillText);
     }
-  }
-  const worldText = agentWorldStartupText(agentWorldSummary ?? null);
-  if (worldText) {
-    lines.push(worldText);
   }
   return lines.join("\n");
 }
@@ -3631,23 +3516,6 @@ function createDefaultInteractivePrompt() {
     input: process.stdin,
     output: process.stdout
   });
-}
-async function loadAgentWorldStartupForCli() {
-  try {
-    return {
-      summary: await loadAgentWorldStartupSummary(),
-      warning: ""
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!message.startsWith("Invalid Agent World config:")) {
-      throw error;
-    }
-    return {
-      summary: null,
-      warning: message
-    };
-  }
 }
 function isCliEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url) {
   if (!argvPath) {
@@ -3957,7 +3825,7 @@ async function main(argv = process.argv.slice(2), io = { stdout: process.stdout,
     message
   } = parseArguments(argv);
   prepareWorkspaceEnvironment(workspaceRoot);
-  await ensureWorkspaceWorld();
+  await ensureWorkspaceStorage();
   if (help) {
     io.stdout.write(`${usageText()}
 `);
@@ -3970,10 +3838,9 @@ async function main(argv = process.argv.slice(2), io = { stdout: process.stdout,
     runtimeOverrides
   });
   const effectiveStreamOff = streamOff || agentConfig.stream === false;
-  const [workspaceSystemPrompt, scopedSkillInventory, agentWorldStartup] = await Promise.all([
+  const [workspaceSystemPrompt, scopedSkillInventory] = await Promise.all([
     loadWorkspaceSystemPrompt(),
-    loadSkillInventoryByScope(),
-    loadAgentWorldStartupForCli()
+    loadSkillInventoryByScope()
   ]);
   const chat = chatId !== void 0 ? await loadChatById(chatId) : await loadRequestedChat({ newChat });
   const stderr = io.stderr ?? process.stderr;
@@ -3982,17 +3849,12 @@ async function main(argv = process.argv.slice(2), io = { stdout: process.stdout,
 `);
   }
   const skillInventory = flattenSkillInventoryByPrecedence(scopedSkillInventory);
-  if (agentWorldStartup.warning) {
-    stderr.write(`${agentWorldStartup.warning.trim()}
-`);
-  }
   if (options.startupDiagnostics) {
     stderr.write(
       `${startupText(
         WORKSPACE_ROOT,
         resolveRuntimeSelection(process.env, agentConfig),
-        scopedSkillInventory,
-        agentWorldStartup.summary
+        scopedSkillInventory
       )}
 `
     );
@@ -4033,7 +3895,7 @@ async function runCli(argv = process.argv.slice(2), io = { stdout: process.stdou
   try {
     const parsed = parseArguments(argv);
     prepareWorkspaceEnvironment(parsed.workspaceRoot);
-    await ensureWorkspaceWorld();
+    await ensureWorkspaceStorage();
     await main(argv, io, { startupDiagnostics: !parsed.help });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

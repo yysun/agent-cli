@@ -222,15 +222,15 @@ describe('agent-runtime', () => {
     const { buildRuntimeSkillRoots } = await import('../../core/agent-runtime.js');
 
     expect(buildRuntimeSkillRoots()).toEqual([
-      expect.stringContaining(path.join('.agent-world', 'skills')),
+      expect.stringContaining(path.join('.agent-cli', 'skills')),
     ]);
 
     process.env.AGENT_CLI_GLOBAL_SKILLS = 'true';
 
     expect(buildRuntimeSkillRoots()).toEqual([
-      expect.stringContaining(path.join('.agent-world', 'skills')),
+      expect.stringContaining(path.join('.agent-cli', 'skills')),
       expect.stringContaining(path.join('.agents', 'skills')),
-      expect.stringContaining(path.join('.agent-world', 'skills')),
+      expect.stringContaining(path.join('.agent-cli', 'skills')),
     ]);
   });
 
@@ -293,7 +293,7 @@ describe('agent-runtime', () => {
         },
       },
       skillRoots: expect.arrayContaining([
-        expect.stringContaining(path.join('.agent-world', 'skills')),
+        expect.stringContaining(path.join('.agent-cli', 'skills')),
       ]),
       defaults: {
         reasoningEffort: 'medium',

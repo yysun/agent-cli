@@ -3,15 +3,14 @@
  * Agent CLI Chat Store Unit Tests
  *
  * Purpose:
- * - Validate flat `.agent-world/chats` persistence.
+ * - Validate flat `.agent-cli/chats` persistence.
  *
  * Recent changes:
  * - 2026-07-27: Added unsafe chat-id rejection and poisoned current-pointer coverage.
  * - 2026-06-02: Removed environment-based workspace root setup.
- * - 2026-05-26: Removed world and agent metadata expectations.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { createTestRoot, readJson, removeTestRoot } from '../helpers/test-root.js';
@@ -40,7 +39,7 @@ afterEach(async () => {
 });
 
 describe('chat-store', () => {
-  it('persists chats under .agent-world/chats and tracks the current chat there', async () => {
+  it('persists chats under .agent-cli/chats and tracks the current chat there', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
 
@@ -55,9 +54,9 @@ describe('chat-store', () => {
       ],
     });
 
-    const chatRoot = path.join(rootPath, '.agent-world', 'chats', chat.id);
+    const chatRoot = path.join(rootPath, '.agent-cli', 'chats', chat.id);
     const metadata = await readJson(path.join(chatRoot, 'chat.json'));
-    const current = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
+    const current = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
     const messages = (await readFile(path.join(chatRoot, 'messages.jsonl'), 'utf8'))
       .trim()
       .split('\n')
@@ -73,8 +72,7 @@ describe('chat-store', () => {
       expect.objectContaining({ role: 'assistant', content: 'Hi' }),
     ]);
     await expect(readFile(path.join(chatRoot, 'summary.md'), 'utf8')).resolves.toBe('');
-    await expect(readFile(path.join(rootPath, '.agent-world', 'world.json'), 'utf8')).rejects.toThrow();
-    await expect(readFile(path.join(rootPath, '.agent-world', 'agents', 'default', 'agent.json'), 'utf8')).rejects.toThrow();
+    expect((await readdir(path.join(rootPath, '.agent-cli'))).sort()).toEqual(['chats', 'skills']);
   });
 
   it('reloads the selected chat from chats/current.json', async () => {
@@ -116,7 +114,7 @@ describe('chat-store', () => {
     const { listPersistedChats, loadRequestedChat } = await loadChatStore(rootPath);
 
     const firstChat = await loadRequestedChat({ newChat: false });
-    const firstCurrent = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
+    const firstCurrent = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
 
     expect(firstCurrent.chatId).toBe(firstChat.id);
     expect(await listPersistedChats()).toEqual([
@@ -132,7 +130,7 @@ describe('chat-store', () => {
     expect(await listPersistedChats()).toHaveLength(1);
 
     const secondChat = await loadRequestedChat({ newChat: true });
-    const secondCurrent = await readJson(path.join(rootPath, '.agent-world', 'chats', 'current.json'));
+    const secondCurrent = await readJson(path.join(rootPath, '.agent-cli', 'chats', 'current.json'));
     const chats = await listPersistedChats();
 
     expect(secondChat.id).not.toBe(firstChat.id);
@@ -210,13 +208,13 @@ describe('chat-store', () => {
       chatId: chat.id,
       deleted: true,
     });
-    await expect(readFile(path.join(rootPath, '.agent-world', 'chats', chat.id, 'chat.json'), 'utf8')).rejects.toThrow();
+    await expect(readFile(path.join(rootPath, '.agent-cli', 'chats', chat.id, 'chat.json'), 'utf8')).rejects.toThrow();
     const replacementChat = await loadRequestedChat({ newChat: false });
     expect(replacementChat.id).not.toBe(chat.id);
     expect(replacementChat).toMatchObject({
       messages: [],
     });
-    await expect(readFile(path.join(rootPath, '.agent-world', 'chats', replacementChat.id, 'chat.json'), 'utf8')).resolves.toContain(replacementChat.id);
+    await expect(readFile(path.join(rootPath, '.agent-cli', 'chats', replacementChat.id, 'chat.json'), 'utf8')).resolves.toContain(replacementChat.id);
   });
 
   it('persists stream trace events inside the chat folder', async () => {
@@ -245,7 +243,7 @@ describe('chat-store', () => {
       ],
     });
 
-    const eventLine = (await readFile(path.join(rootPath, '.agent-world', 'chats', chat.id, 'events.jsonl'), 'utf8')).trim();
+    const eventLine = (await readFile(path.join(rootPath, '.agent-cli', 'chats', chat.id, 'events.jsonl'), 'utf8')).trim();
     expect(JSON.parse(eventLine)).toMatchObject({
       kind: 'stream_trace',
       chatId: chat.id,
@@ -322,9 +320,9 @@ describe('chat-store', () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
 
-    await mkdir(path.join(rootPath, '.agent-world', 'chats'), { recursive: true });
+    await mkdir(path.join(rootPath, '.agent-cli', 'chats'), { recursive: true });
     await writeFile(
-      path.join(rootPath, '.agent-world', 'chats', 'current.json'),
+      path.join(rootPath, '.agent-cli', 'chats', 'current.json'),
       `${JSON.stringify({ chatId: '../../victim' }, null, 2)}\n`,
       'utf8',
     );

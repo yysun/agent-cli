@@ -12,7 +12,6 @@
  *
  * Recent changes:
  * - 2026-05-26: Gated global skill loading behind `AGENT_CLI_GLOBAL_SKILLS` and added `~/.agents/skills`.
- * - 2026-05-26: Removed selected-world skill discovery and switched workspace skills to `.agent-world/skills`.
  * - 2026-05-23: Renamed AGENTS.md prompt loading terminology from project to workspace.
  * - 2026-05-07: Added agent prompt and skill inventory helpers for the CLI.
  * - 2026-05-07: Switched prompt and skills loading to AGENTS/.agents conventions.
@@ -23,7 +22,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { GLOBAL_SKILLS_ROOTS, SKILLS_ROOT, SYSTEM_PROMPT_PATH } from './paths.js';
-import { ensureWorkspaceWorld } from './workspace-store.js';
+import { ensureWorkspaceStorage } from './workspace-store.js';
 
 export const GLOBAL_SKILLS_ENV_KEY = 'AGENT_CLI_GLOBAL_SKILLS';
 
@@ -240,7 +239,7 @@ async function loadGlobalSkillInventory(skillRoots) {
 }
 
 export async function loadSkillInventoryByScope() {
-  await ensureWorkspaceWorld();
+  await ensureWorkspaceStorage();
   return {
     user: isGlobalSkillLoadingEnabled()
       ? await loadGlobalSkillInventory(GLOBAL_SKILLS_ROOTS)

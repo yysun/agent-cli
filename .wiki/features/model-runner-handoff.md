@@ -11,12 +11,12 @@ source_paths:
   - "README.md"
   - ".docs/done/2026/05/16/upgrade-llm-runtime-v0-5-0.md"
   - ".docs/done/2026/05/23/cli-input-ui.md"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # Core Agent Runtime
 
-`core/agent-runtime.ts` is the handoff point between Agent CLI's saved chat state and the shared model-running library `llm-runtime`. It was renamed from `runtime-client.ts` so the core module name matches the product boundary: it is the agent runtime, not a generic client. The repo currently pins `llm-runtime` to `0.5.1` and uses the 0.5 completion-loop API directly.
+`core/agent-runtime.ts` is the handoff point between Agent CLI's saved chat state and the shared model-running library `llm-runtime`. It was renamed from `runtime-client.ts` so the core module name matches the product boundary: it is the agent runtime, not a generic client. The dependency version is pinned in `package.json`.
 
 ## Provider Validation
 
@@ -26,7 +26,7 @@ The validation is strict on purpose: if the required credential variables are mi
 
 ## Tool Execution Context
 
-Tool calls run with the resolved workspace root, which means tools follow the same root resolution as prompts, skills, runtime files, and `.agent-world` storage.
+Tool calls run with the resolved workspace root, which means tools follow the same root resolution as prompts, skills, runtime files, and `.agent-cli` storage.
 
 That shared root is one of the repo's most important invariants, and it is defined in [[configuration-and-runtime-precedence]].
 
@@ -58,4 +58,4 @@ The `llm-runtime` environment is always disposed in a cleanup path, even on fail
 
 ## Core Export Surface
 
-`core/index.ts` re-exports the kept core modules, including `agent-runtime`, `agent-config`, `agent-files`, `paths`, `workspace-environment`, `workspace-store`, and `chat-store`. The old `agent-world-runtime` export is gone with the deleted world API.
+`core/index.ts` re-exports the runtime and workspace storage modules.

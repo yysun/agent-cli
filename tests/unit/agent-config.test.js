@@ -4,9 +4,6 @@
  *
  * Purpose:
  * - Validate runtime config normalization and `.env` LLM-time defaults.
- *
- * Recent changes:
- * - 2026-05-26: Removed world.json and agent.json config loading.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

@@ -18,17 +18,17 @@ updated_at: "2026-12-12"
 
 ## What It Persists
 
-- `.agent-world/chats/current.json` for current-chat selection
-- `.agent-world/chats/{chatId}/chat.json` for chat metadata
-- `.agent-world/chats/{chatId}/messages.jsonl` for transcript messages
-- `.agent-world/chats/{chatId}/summary.md` as a reserved summary file
-- `.agent-world/chats/{chatId}/events.jsonl` for optional stream-trace events
+- `.agent-cli/chats/current.json` for current-chat selection
+- `.agent-cli/chats/{chatId}/chat.json` for chat metadata
+- `.agent-cli/chats/{chatId}/messages.jsonl` for transcript messages
+- `.agent-cli/chats/{chatId}/summary.md` as a reserved summary file
+- `.agent-cli/chats/{chatId}/events.jsonl` for optional stream-trace events
 
 [[storage-layout]] breaks down the meaning of each file.
 
 ## Workspace Bootstrap
 
-Chat operations call `ensureWorkspaceWorld()` before touching files. That creates the storage roots under the resolved workspace. `loadRequestedChat({ newChat: true })` also initializes storage, which prevents a new transient chat from skipping `.agent-world` setup.
+Chat operations call `ensureWorkspaceStorage()` before touching files. That creates the storage roots under the resolved workspace. `loadRequestedChat({ newChat: true })` also initializes storage, which prevents a new transient chat from skipping `.agent-cli` setup.
 
 `core/workspace-store.ts` uses the configured workspace paths from `core/paths.ts` when creating folders.
 

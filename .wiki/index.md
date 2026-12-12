@@ -11,7 +11,7 @@ updated_at: "2026-12-12"
 
 ## What is this?
 
-Agent CLI runs one-shot and interactive terminal chats through `llm-runtime`. It loads prompts and skills from the selected workspace and stores chat history in `.agent-world/chats`.
+Agent CLI runs one-shot and interactive terminal chats through `llm-runtime`. It loads prompts and skills from the selected workspace and stores chat history in `.agent-cli/chats`.
 
 The old relay server, web app, `agent-world-cli`, worlds, persisted agents, queues, and remote host mode are gone. Start with [[cli-entry-and-host-modes]], [[chat-turn-lifecycle]], [[chat-store]], and [[storage-layout]].
 
@@ -19,7 +19,7 @@ The old relay server, web app, `agent-world-cli`, worlds, persisted agents, queu
 
 Run a local turn with `npm run agent-cli -- "Summarize this workspace"`. Run `npm run agent-cli -- --new-chat "Map my next move"` to force a fresh chat, or omit the message with `npm run agent-cli --` to enter the interactive terminal prompt.
 
-You need provider credentials in the shell or selected workspace’s `.env`. Runtime defaults can also come from `.env`: provider, model, temperature, max tokens, permissions, history count, streaming, stream trace, web search, and `AGENT_CLI_GLOBAL_SKILLS`. A successful local run streams or prints assistant output and writes chat files under `.agent-world/chats/{chatId}`.
+You need provider credentials in the shell or selected workspace’s `.env`. Runtime defaults can also come from `.env`: provider, model, temperature, max tokens, permissions, history count, streaming, stream trace, web search, and `AGENT_CLI_GLOBAL_SKILLS`. A successful local run streams or prints assistant output and writes chat files under `.agent-cli/chats/{chatId}`.
 
 First read `README.md`, `package.json`, `cli/src/agent-cli.ts`, `cli/src/turn-executor.ts`, `core/chat-store.ts`, `core/workspace-environment.ts`, and `core/agent-files.ts`. A safe first change is adding a focused unit test around CLI parsing, chat persistence, or env loading. A tempting dangerous change is bringing back worlds, agents, relay/web paths, or `.chats` compatibility.
 
@@ -31,16 +31,16 @@ The tradeoff is deliberate. The product has less surface area, but fewer stale p
 
 ## What happens when I run it?
 
-`agent-cli` parses flags, resolves the workspace root, loads allowed `.env` keys, creates `.agent-world` under the workspace, loads runtime defaults plus CLI overrides, loads `AGENTS.md` and skill inventory, opens or creates the target chat, then calls the shared model runtime. A completed turn is persisted by [[chat-store]].
+`agent-cli` parses flags, resolves the workspace root, loads allowed `.env` keys, creates `.agent-cli` under the workspace, loads runtime defaults plus CLI overrides, loads `AGENTS.md` and skill inventory, opens or creates the target chat, then calls the shared model runtime. A completed turn is persisted by [[chat-store]].
 
 If there is no positional message, the same setup path enters [[auto-interactive-mode]]. Interactive commands such as `/new`, `/clear`, `/chats`, and `/use <chatId>` call the same chat-store functions as one-shot turns.
 
 ## Where is data saved?
 
-The only supported durable app folder is `.agent-world/` under the resolved workspace root:
+The only supported durable app folder is `.agent-cli/` under the resolved workspace root:
 
 ```text
-.agent-world/
+.agent-cli/
   chats/
     current.json
     {chatId}/
@@ -52,9 +52,9 @@ The only supported durable app folder is `.agent-world/` under the resolved work
     .../SKILL.md
 ```
 
-Workspace skills in `.agent-world/skills` always load. Global skills are opt-in with `AGENT_CLI_GLOBAL_SKILLS=true`, which adds `~/.agent-world/skills` and `~/.agents/skills`. Workspace skills override duplicate global skill ids.
+Workspace skills in `.agent-cli/skills` always load. Global skills are opt-in with `AGENT_CLI_GLOBAL_SKILLS=true`, which adds `~/.agent-cli/skills` and `~/.agents/skills`. Workspace skills override duplicate global skill ids.
 
-There is no supported `.chats`, `.agent-world/worlds`, registry, `world.json`, `agents`, `agent.json`, queue, relay lock, server, or web app storage path.
+Older data stays in place. See [Copying existing chats and skills](../README.md#copying-existing-chats-and-skills).
 
 ## What are the important moving parts?
 
@@ -70,7 +70,7 @@ There is no supported `.chats`, `.agent-world/worlds`, registry, `world.json`, `
 
 ## What should I avoid breaking?
 
-Do not create `.agent-world` under the invocation cwd when `--workspace` points elsewhere. Do not reintroduce `.chats`, worlds, persisted agents, queues, relay/web artifacts, or `agent-world-cli`. Do not make global skills load by default. Do not let generated bundles drift from TypeScript sources. Do not treat `.env` as an unrestricted config import; only allowlisted keys should flow into `process.env`.
+Do not create `.agent-cli` under the invocation cwd when `--workspace` points elsewhere. Do not reintroduce `.chats`, worlds, persisted agents, queues, relay/web artifacts, or `agent-world-cli`. Do not make global skills load by default. Do not let generated bundles drift from TypeScript sources. Do not treat `.env` as an unrestricted config import; only allowlisted keys should flow into `process.env`.
 
 The fragile contracts are summarized in [[storage-layout]], [[workspace-root-resolution]], [[configuration-and-runtime-precedence]], [[prompt-and-skill-loading]], and [[build-layout]].
 

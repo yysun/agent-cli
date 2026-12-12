@@ -25,8 +25,8 @@ describe('tool trace renderer', () => {
     },
     {
       name: 'load_skill',
-      arguments: JSON.stringify({ skill_id: 'agent-world-skill' }),
-      result: '<skill_context id="agent-world-skill">Loaded</skill_context>',
+      arguments: JSON.stringify({ skill_id: 'example-skill' }),
+      result: '<skill_context id="example-skill">Loaded</skill_context>',
     },
     {
       name: 'path_exists',
@@ -125,17 +125,17 @@ describe('tool trace renderer', () => {
   it('renders load_skill call and result without the skill XML preview', () => {
     const callOutput = formatToolCallDiagnostic({
       name: 'load_skill',
-      arguments: JSON.stringify({ skill_id: 'agent-world-skill' }),
+      arguments: JSON.stringify({ skill_id: 'example-skill' }),
     });
     const resultOutput = formatToolResultDiagnostic({
       name: 'load_skill',
       durationMs: 5,
       result: [
-        '<skill_context id="agent-world-skill">',
+        '<skill_context id="example-skill">',
         '  <description>Use when the user intends to create, initialize, run, continue, route, inspect, or debug.</description>',
-        '  <skill_root>/Users/esun/.agents/skills/agent-world-skill</skill_root>',
+        '  <skill_root>/Users/esun/.agents/skills/example-skill</skill_root>',
         '  <instructions>',
-        '# Agent World Skill',
+        '# Example Skill',
         '  </instructions>',
         '</skill_context>',
       ].join('\n'),
@@ -144,7 +144,7 @@ describe('tool trace renderer', () => {
     const visibleLines = `${callOutput}${resultOutput}`.trim().split('\n');
 
     expect(visibleLines).toEqual([
-      '↳ load_skill {"skill_id":"agent-world-skill"}',
+      '↳ load_skill {"skill_id":"example-skill"}',
       '  ✓ load_skill 5ms · 7 lines',
     ]);
     expect(resultOutput).not.toContain('<skill_context');

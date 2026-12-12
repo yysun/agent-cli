@@ -39,7 +39,7 @@ async function withFixture(rounds, test) {
       { cwd: root, env, timeout: 12000 });
     const savedReplies = async (result) => {
       const chatId = /^chat_id=(\S+)$/mu.exec(result.stderr)?.[1];
-      const file = path.join(root, '.agent-world', 'chats', chatId, 'messages.jsonl');
+      const file = path.join(root, '.agent-cli', 'chats', chatId, 'messages.jsonl');
       const history = (await readFile(file, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
       return history.filter((message) => message.role === 'assistant' && message.content).map((message) => message.content);
     };

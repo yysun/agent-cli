@@ -13,7 +13,7 @@ source_paths:
   - "cli/src/human-input-ui.ts"
   - "cli/src/pending-display.ts"
   - "cli/src/tool-trace-renderer.ts"
-updated_at: "2026-05-26"
+updated_at: "2026-12-12"
 ---
 
 # CLI Entry And Host Modes
@@ -23,7 +23,7 @@ This is the main front door of the app. `bin/agent-cli.js` is the built file use
 ## Main Responsibilities
 
 - read flags such as `--workspace`, `--new-chat`, `--verbose`, `--stream-off`, and runtime overrides
-- prepare the workspace and create `.agent-world` storage under that workspace
+- prepare the workspace and create `.agent-cli` storage under that workspace
 - resolve runtime config from `.env`, options, and CLI flags
 - load `AGENTS.md`, skills, and the target chat
 - choose between one-shot chat and [[auto-interactive-mode]]

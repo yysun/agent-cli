@@ -3,35 +3,33 @@
  * Agent CLI Chat Store
  *
  * Purpose:
- * - Persist local chat history under the flat `.agent-world/chats` layout.
+ * - Persist local chat history under the flat `.agent-cli/chats` layout.
  *
  * Key features:
  * - Stores chat metadata, messages, summaries, and stream events inside each chat folder.
- * - Stores selected chat state in `.agent-world/chats/current.json`.
- * - Does not persist worlds, world ids, agents, `agent.json`, or runtime defaults.
+ * - Stores selected chat state in `.agent-cli/chats/current.json`.
  *
  * Recent changes:
  * - 2026-07-27: Rejected chat ids that escape the chats root, and ignored unsafe ids in `current.json`.
  * - 2026-05-26: Made requested or missing current chats persist as the selected chat immediately.
  * - 2026-05-26: Ensured new chat requests also initialize workspace storage.
- * - 2026-05-26: Flattened storage to `.agent-world/chats` and removed persisted agent/world state.
  */
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import {
-  AGENT_WORLD_CHATS_ROOT,
+  CHATS_ROOT,
   assertSafeChatId,
-  buildWorldChatDirectoryPath,
-  buildWorldChatEventsPath,
-  buildWorldChatMessagesPath,
-  buildWorldChatMetadataPath,
-  buildWorldChatSummaryPath,
+  buildChatDirectoryPath,
+  buildChatEventsPath,
+  buildChatMessagesPath,
+  buildChatMetadataPath,
+  buildChatSummaryPath,
   CURRENT_CHAT_PATH,
   isSafeChatId,
 } from './paths.js';
-import { ensureWorkspaceWorld } from './workspace-store.js';
+import { ensureWorkspaceStorage } from './workspace-store.js';
 
 /**
  * @param {Date} [now]
@@ -229,11 +227,6 @@ async function readJsonl(filePath) {
   }
 }
 
-async function ensureChatStorage() {
-  await ensureWorkspaceWorld();
-  await fs.mkdir(AGENT_WORLD_CHATS_ROOT, { recursive: true });
-}
-
 function createEmptyChat() {
   const createdAt = new Date().toISOString();
 
@@ -269,7 +262,7 @@ async function writeCurrentChatId(chatId) {
 /**
  * @param {{ id: string, createdAt?: string, updatedAt?: string, messages: any[] }} chat
  */
-async function persistWorldChat(chat) {
+async function persistChat(chat) {
   const now = new Date().toISOString();
   const messages = chat.messages.map((message) => normalizePersistedMessage(message, now));
   const createdAt = normalizeTimestamp(chat.createdAt, now);
@@ -285,9 +278,9 @@ async function persistWorldChat(chat) {
     messageCount: messages.length,
   };
 
-  await writeJsonAtomic(buildWorldChatMetadataPath(chat.id), metadata);
-  await writeJsonlAtomic(buildWorldChatMessagesPath(chat.id), messages);
-  await ensureTextFile(buildWorldChatSummaryPath(chat.id));
+  await writeJsonAtomic(buildChatMetadataPath(chat.id), metadata);
+  await writeJsonlAtomic(buildChatMessagesPath(chat.id), messages);
+  await ensureTextFile(buildChatSummaryPath(chat.id));
 
   return {
     ...metadata,
@@ -296,14 +289,14 @@ async function persistWorldChat(chat) {
 }
 
 /** @param {string} chatId */
-async function loadWorldChatMetadata(chatId) {
-  const metadataPath = buildWorldChatMetadataPath(chatId);
+async function loadChatMetadata(chatId) {
+  const metadataPath = buildChatMetadataPath(chatId);
   let rawContent;
 
   try {
     rawContent = await fs.readFile(metadataPath, 'utf8');
   } catch {
-    throw new Error(`Missing chat session file: ${buildWorldChatMessagesPath(chatId)}`);
+    throw new Error(`Missing chat session file: ${buildChatMessagesPath(chatId)}`);
   }
 
   try {
@@ -314,11 +307,12 @@ async function loadWorldChatMetadata(chatId) {
 }
 
 /** @param {string} chatId */
-async function loadWorldChatById(chatId) {
+export async function loadChatById(chatId) {
   const normalizedChatId = assertSafeChatId(chatId);
+  await ensureWorkspaceStorage();
 
-  const metadata = await loadWorldChatMetadata(normalizedChatId);
-  const messages = (await readJsonl(buildWorldChatMessagesPath(normalizedChatId)))
+  const metadata = await loadChatMetadata(normalizedChatId);
+  const messages = (await readJsonl(buildChatMessagesPath(normalizedChatId)))
     .map((message) => normalizePersistedMessage(message, new Date().toISOString()));
 
   return {
@@ -332,23 +326,14 @@ async function loadWorldChatById(chatId) {
 /**
  * @param {string} chatId
  */
-export async function loadChatById(chatId) {
-  assertSafeChatId(chatId);
-  await ensureChatStorage();
-  return await loadWorldChatById(chatId);
-}
-
-/**
- * @param {string} chatId
- */
 export async function loadChatMessages(chatId) {
   return (await loadChatById(chatId)).messages;
 }
 
 export async function listPersistedChats() {
-  await ensureChatStorage();
+  await ensureWorkspaceStorage();
   const currentChatId = await readCurrentChatId();
-  const entries = await fs.readdir(AGENT_WORLD_CHATS_ROOT, { withFileTypes: true });
+  const entries = await fs.readdir(CHATS_ROOT, { withFileTypes: true });
   const chats = [];
 
   for (const entry of entries) {
@@ -362,7 +347,7 @@ export async function listPersistedChats() {
       continue;
     }
 
-    const metadata = await readJsonIfPresent(buildWorldChatMetadataPath(chatId));
+    const metadata = await readJsonIfPresent(buildChatMetadataPath(chatId));
 
     if (!metadata || typeof metadata !== 'object') {
       continue;
@@ -408,8 +393,8 @@ export async function createPersistedChat(options: { setCurrent?: boolean } = {}
 export async function deletePersistedChat(chatId) {
   const normalizedChatId = assertSafeChatId(chatId);
 
-  await ensureChatStorage();
-  await fs.rm(buildWorldChatDirectoryPath(normalizedChatId), { recursive: true, force: true });
+  await ensureWorkspaceStorage();
+  await fs.rm(buildChatDirectoryPath(normalizedChatId), { recursive: true, force: true });
 
   if (await readCurrentChatId() === normalizedChatId) {
     await writeCurrentChatId('');
@@ -426,7 +411,7 @@ export async function deletePersistedChat(chatId) {
  */
 export async function setCurrentChat(chatId) {
   assertSafeChatId(chatId);
-  await ensureChatStorage();
+  await ensureWorkspaceStorage();
   const chat = await loadChatById(chatId);
   await writeCurrentChatId(chat.id);
   return chat;
@@ -436,7 +421,7 @@ export async function setCurrentChat(chatId) {
  * @param {{ newChat: boolean }} params
  */
 export async function loadRequestedChat({ newChat }) {
-  await ensureChatStorage();
+  await ensureWorkspaceStorage();
 
   if (newChat) {
     return await createPersistedChat();
@@ -464,8 +449,8 @@ export async function loadRequestedChat({ newChat }) {
  */
 export async function persistCompletedChat({ chat, messages, setCurrent = true }) {
   assertSafeChatId(chat?.id);
-  await ensureChatStorage();
-  const persistedChat = await persistWorldChat({
+  await ensureWorkspaceStorage();
+  const persistedChat = await persistChat({
     id: chat.id,
     createdAt: chat.createdAt,
     updatedAt: chat.updatedAt,
@@ -483,8 +468,8 @@ export async function persistCompletedChat({ chat, messages, setCurrent = true }
  * @param {{ id: string }} chat
  */
 export async function clearPersistedChatEvents(chat) {
-  await ensureChatStorage();
-  await writeTextAtomic(buildWorldChatEventsPath(chat.id), '');
+  await ensureWorkspaceStorage();
+  await writeTextAtomic(buildChatEventsPath(chat.id), '');
 }
 
 /**
@@ -505,8 +490,8 @@ export async function persistStreamTraceEvents({ chat, streamTraceEvents }) {
     return null;
   }
 
-  await ensureChatStorage();
-  const eventsPath = buildWorldChatEventsPath(chat.id);
+  await ensureWorkspaceStorage();
+  const eventsPath = buildChatEventsPath(chat.id);
 
   await appendJsonl(eventsPath, streamTraceEvents.map((event) => ({
     kind: 'stream_trace',
