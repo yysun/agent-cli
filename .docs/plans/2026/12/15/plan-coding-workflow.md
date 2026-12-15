@@ -14,3 +14,4 @@ Use the existing runtime 0.11.0 extraTools seam. A local sibling dependency brea
 - [ ] Run npm run check and npm run test:unit. Run all offline CLI E2Es including coding-workflow against the built binary and compare module bytes.
 
 The existing release workflows run the affected suites on Ubuntu. Ensure the local ripgrep test prerequisite there before the existing test step. No changes to publishing or permissions.
+Milestone 1d61459 passed the build and 59 focused tests. End-to-end verification pending.

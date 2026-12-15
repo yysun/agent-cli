@@ -421,8 +421,11 @@ function summarizePathExistsResult(result: unknown, forcedDurationMs?: number): 
 
 function summarizeWriteFileResult(result: unknown, forcedDurationMs?: number): ToolResultView {
   const record = parseJsonRecord(result);
-  const bytes = readFirstNumber(record, 'bytesWritten', 'bytes', 'size')
-    ?? (typeof result === 'string' ? Buffer.byteLength(result, 'utf8') : null);
+  if (!inferOk(record, false)) {
+    return { name:'write_file', ok:false, durationMs:forcedDurationMs, raw:result, summary:'write failed',
+      preview: typeof result === 'string' ? previewLines(result, 2) : undefined };
+  }
+  const bytes = readFirstNumber(record, 'bytesWritten', 'bytes', 'size');
   return {
     name: 'write_file',
     ok: inferOk(record, true),
@@ -543,10 +546,16 @@ function summarizeResolveObjectResult(result: unknown, forcedDurationMs?: number
 function summarizeSearchContentResult(result: unknown, forcedDurationMs?: number): ToolResultView {
   const record = parseJsonRecord(result);
   const durationMs = forcedDurationMs ?? readFirstNumber(record, 'duration_ms', 'durationMs') ?? undefined;
-  const ok = inferOk(record, true);
-
-  if (!ok) {
-    return summarizeGenericToolResult(result, 'search_content', forcedDurationMs);
+  if (Array.isArray(record?.matches)) {
+    const hits = record.matches.filter(row => !row.context);
+    const first = hits[0];
+    return { name:'search_content', ok:true, durationMs, raw:result,
+      summary: hits.length + (hits.length === 1 ? ' match' : ' matches') + (record.truncated ? ' · truncated' : ''),
+      preview: first ? [truncateOneLine(first.path + ':' + first.line, MAX_PREVIEW_LINE_WIDTH)] : undefined };
+  }
+  if (!inferOk(record, false)) {
+    return {name:'search_content', ok:false, durationMs, raw:result, summary:'search failed',
+      preview: typeof result === 'string' ? previewLines(result, 2) : undefined};
   }
 
   const data = readDataField(result);
@@ -782,7 +791,7 @@ export function summarizeToolCall(toolName: string, args: unknown): ToolCallView
     return { name: toolName, summary: summarizePathExistsCall(record), args: record };
   }
 
-  if (toolName === 'search_files' && record) {
+  if ((toolName === 'search_files' || toolName === 'search_content') && record) {
     return { name: toolName, summary: summarizePathLikeCall(record, 'query', 'pattern', 'glob', 'includePattern'), args: record };
   }
 
@@ -794,7 +803,7 @@ export function summarizeToolCall(toolName: string, args: unknown): ToolCallView
     return { name: toolName, summary: summarizePathLikeCall(record, 'filePath', 'path'), args: record };
   }
 
-  if ((toolName === 'write_file' || toolName === 'create_directory') && record) {
+  if ((toolName === 'write_file' || toolName === 'edit_file' || toolName === 'create_directory') && record) {
     return { name: toolName, summary: summarizePathLikeCall(record, 'filePath', 'path'), args: record };
   }
 
@@ -827,6 +836,13 @@ export function summarizeToolResult(
     return summarizePathExistsResult(result, durationMs);
   }
 
+  if (toolName === 'edit_file') {
+    const record = parseJsonRecord(result);
+    const ok = record?.ok === true;
+    return { name:toolName, durationMs, raw:result, ok,
+      summary: ok ? 'updated at line ' + record.startLine : 'edit failed',
+      preview: !ok && typeof result === 'string' ? previewLines(result, 2) : undefined };
+  }
   if (toolName === 'write_file') {
     return summarizeWriteFileResult(result, durationMs);
   }

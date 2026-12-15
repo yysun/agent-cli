@@ -29,6 +29,12 @@ This is the path for a normal local run such as `agent-cli "Summarize this repo"
 9. Completed messages are saved by [[chat-store]] under `.agent-cli/chats/{chatId}`.
 10. Optional stream-trace events are saved to the chat's `events.jsonl`.
 
+The CLI registers `search_content` and `edit_file` as extra tools in both modes. The source
+trial mirrors `llm-runtime/src/coding-tools.ts` in `core/vendor/coding-tools.ts` so a clean
+install uses the published runtime. Compare the files when changing the trial.
+In ask mode a file preview belongs to a single approved call. Core checks file state again
+before execution. Verbose shell rows take their status from the runtime envelope.
+
 ## Interactive Mode
 
 If the CLI has no positional message, setup still happens and then the process enters [[auto-interactive-mode]]. `/new`, `/clear`, `/chats`, and `/use <chatId>` call the same chat-store functions as one-shot turns.

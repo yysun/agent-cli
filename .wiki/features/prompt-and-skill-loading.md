@@ -26,6 +26,9 @@ There are two prompt sources:
 
 `AGENTS.md` is additive, not a replacement. Missing `AGENTS.md` means "no workspace prompt", not a startup failure.
 
+For coding tasks the default prompt directs the model to find references, inspect the target,
+prefer a focused edit, preserve unrelated work and run relevant checks when permitted.
+
 ## Skill Discovery
 
 Workspace skills always load from `.agent-cli/skills/**/SKILL.md` under the selected workspace. The walk is deterministic and only skills with usable frontmatter `name` values are included.

@@ -186,3 +186,9 @@ it('never shows a successful command for unknown output or a spawn error', () =>
     expect(formatToolResultDiagnostic({name:'shell_cmd', result})).toContain('✗ shell_cmd');
   }
 });
+
+it('does not report a stale write as bytes written', () => {
+  const row = formatToolResultDiagnostic({name:'write_file',result:'Error: File changed after preview'});
+  expect(row).toContain('✗ write_file');
+  expect(row).not.toContain('bytes written');
+});

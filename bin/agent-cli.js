@@ -334,6 +334,7 @@ var DEFAULT_SYSTEM_PROMPT = [
   "When a task depends on domain-specific instructions, procedures, or contracts, use `load_skill` when a relevant skill is available.",
   "Keep going until the task is completely resolved before ending your turn.",
   "When `update_plan` is available, use it for multi-step work, not for direct answers or simple one-action requests: list short steps, keep one step in_progress, and mark steps completed as you finish them. Update the plan alongside real work, and explain changes to it briefly.",
+  "For coding tasks, find references with `search_content` (use `search_files` for names), inspect the relevant code, and prefer `edit_file` for a unique exact replacement. Preserve unrelated edits. Reserve `write_file` for new files or deliberate complete rewrites. Run relevant tests when permitted and report failures or unverified work.",
   "For `shell_cmd`, pass the program alone as `command` and each argument as a separate item in `parameters`, exactly as the program should receive it: no shell runs, so do not add shell quotes.",
   "A reply without a tool call ends your turn and is shown to the user exactly as you write it, so say what was produced and where, or what remains if the work cannot continue.",
   "When you have a useful partial result, explain what was done and what failed or remains unverified in the final reply. When there is a useful follow-up, end the final reply with \u201CNext step:\u201D and one specific suggestion. Respect exact-output and format requests, and skip the suggestion when the user has no useful next action.",
@@ -502,6 +503,7 @@ function buildSkillInventoryMessage(skills) {
 
 // core/vendor/coding-tools.ts
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { constants, promises as fs3 } from "node:fs";
 import path3 from "node:path";
 import { promisify } from "node:util";
@@ -511,9 +513,96 @@ function required(value, label) {
   if (typeof value !== "string" || !value || value.includes("\0") || Buffer.from(value).toString() !== value) throw new Error(`Invalid ${label}`);
   return value;
 }
+async function ripgrep(root) {
+  for (const folder of (process.env.PATH ?? "").split(path3.delimiter)) {
+    if (!path3.isAbsolute(folder)) continue;
+    const candidate = path3.join(folder, process.platform === "win32" ? "rg.exe" : "rg");
+    try {
+      const real = await fs3.realpath(candidate);
+      if (inside(root, real)) continue;
+      await fs3.access(real, constants.X_OK);
+      return real;
+    } catch {
+    }
+  }
+  throw new Error("search_content requires ripgrep (rg) on PATH outside the workspace");
+}
 function inside(root, target) {
   const rel = path3.relative(root, target);
   return rel !== ".." && !rel.startsWith(".." + path3.sep) && !path3.isAbsolute(rel);
+}
+async function search(args, context = {}) {
+  const pattern = required(args.pattern, "pattern");
+  const lines = args.contextLines ?? 0;
+  if (typeof lines !== "number" || !Number.isInteger(lines) || lines < 0 || lines > 5) {
+    throw new Error("contextLines must be an integer from 0 to 5");
+  }
+  const cwd = await fs3.realpath(required(context.workingDirectory, "workingDirectory"));
+  const flags = [
+    "--no-config",
+    "--json",
+    "--no-require-git",
+    "--no-ignore-global",
+    "--no-ignore-parent",
+    "--max-filesize",
+    "1M",
+    "--sort",
+    "path",
+    "--context",
+    String(lines),
+    "--glob",
+    "!.*",
+    "--glob",
+    "!{node_modules,dist,build,coverage,target,.git}/"
+  ];
+  const include = args.include === void 0 ? "" : required(args.include, "include").replace(/^\.\//, "");
+  const scoped = include.includes("/");
+  if (scoped && !path3.posix.matchesGlob) throw new Error("Directory globs require Node 22.5 or newer");
+  if (include) flags.push("--type-add", "coding:" + path3.posix.basename(include), "--type", "coding");
+  if (args.regex !== true) flags.push("--fixed-strings");
+  let output;
+  try {
+    const result = await run(await ripgrep(cwd), [...flags, "--", pattern, "."], {
+      cwd,
+      encoding: "utf8",
+      signal: context.abortSignal,
+      timeout: 1e4,
+      maxBuffer: 4 * maxBytes
+    });
+    output = result.stdout;
+  } catch (error) {
+    const failure = error;
+    if (failure.code === 1) return { ok: true, matches: [], truncated: false };
+    if (failure.code === "ENOENT") throw new Error("search_content requires ripgrep (rg) on PATH");
+    if (failure.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error("Too many search results. Narrow the pattern or include glob.");
+    if (failure.stderr) throw new Error(failure.stderr.slice(0, 512));
+    throw error;
+  }
+  const matches = [];
+  let pending = [];
+  let clipped = false;
+  for (const line of output.split("\n")) {
+    if (!line) continue;
+    const { type, data } = JSON.parse(line);
+    if (type === "begin") pending = [];
+    if (type === "end" && data.binary_offset == null) {
+      matches.push(...pending);
+      if (matches.length > 100) break;
+    }
+    if ((type === "match" || type === "context") && data.path.text && data.lines.text && pending.length <= 100) {
+      const relative = data.path.text.replace(/^\.\//, "").split(path3.sep).join("/");
+      if (scoped && !path3.posix.matchesGlob(relative, include)) continue;
+      const text = data.lines.text.replace(/\r?\n$/, "");
+      if (text.length > 500) clipped = true;
+      pending.push({
+        path: relative,
+        line: data.line_number,
+        text: text.slice(0, 500),
+        context: type === "context"
+      });
+    }
+  }
+  return { ok: true, matches: matches.slice(0, 100), truncated: clipped || matches.length > 100 };
 }
 async function workspaceFile(root, filePath) {
   const base = path3.resolve(required(root, "workingDirectory"));
@@ -567,17 +656,74 @@ function replacement(content, args) {
     diff: { removed: oldText, added: next }
   };
 }
+var editing = /* @__PURE__ */ new Set();
+async function edit(args, context = {}) {
+  if (context.toolPermission !== "auto") throw new Error("edit_file requires write permission");
+  const root = required(context.workingDirectory, "workingDirectory");
+  const { target, relative, content, mode } = await workspaceFile(root, args.filePath);
+  const { updated, ...change } = replacement(content, args);
+  const temp = path3.join(path3.dirname(target), ".edit-" + randomUUID());
+  if (editing.has(target)) throw new Error("Concurrent edit. Read the file and retry.");
+  editing.add(target);
+  let created = false;
+  try {
+    context.abortSignal?.throwIfAborted();
+    const file = await fs3.open(temp, "wx", 384);
+    created = true;
+    try {
+      await file.writeFile(updated, { signal: context.abortSignal });
+      await file.chmod(mode);
+    } finally {
+      await file.close();
+    }
+    const current = await workspaceFile(root, args.filePath);
+    if (current.content !== content || current.mode !== mode || current.target !== target) {
+      throw new Error("File changed during edit. Read the current file and retry.");
+    }
+    context.abortSignal?.throwIfAborted();
+    await fs3.rename(temp, target);
+    created = false;
+    return { ok: true, filePath: relative, ...change };
+  } finally {
+    editing.delete(target);
+    if (created) await fs3.unlink(temp);
+  }
+}
+function codingTools() {
+  return [{
+    name: "search_content",
+    evidenceKind: "read",
+    description: "Find literal text or a ripgrep regex in workspace source. Returns up to 100 numbered match/context lines. Skips ignored, hidden, generated and dependency files and files over 1 MiB.",
+    parameters: { type: "object", required: ["pattern"], additionalProperties: false, properties: {
+      pattern: { type: "string" },
+      regex: { type: "boolean" },
+      include: { type: "string", description: "File glob such as **/*.ts" },
+      contextLines: { type: "integer", minimum: 0, maximum: 5 }
+    } },
+    execute: search
+  }, {
+    name: "edit_file",
+    evidenceKind: "write",
+    description: "Replace exactly one literal oldText in an existing UTF-8 workspace file up to 1 MiB. Include enough context for a unique match. Use an empty newText to delete.",
+    parameters: { type: "object", required: ["filePath", "oldText", "newText"], additionalProperties: false, properties: {
+      filePath: { type: "string" },
+      oldText: { type: "string" },
+      newText: { type: "string" }
+    } },
+    execute: edit
+  }];
+}
 
 // core/file-approval.ts
 async function prepareFileApproval(root, tool, args) {
   const name = args.filePath ?? args.path;
   const original = await workspaceFile(root, name);
-  const edit = tool === "edit_file" ? replacement(original.content, args) : null;
-  const updated = edit ? edit.updated : args.content;
+  const edit2 = tool === "edit_file" ? replacement(original.content, args) : null;
+  const updated = edit2 ? edit2.updated : args.content;
   if (typeof updated !== "string" || Buffer.from(updated).toString() !== updated || updated.includes("\0")) {
     throw new Error("Approval requires valid text");
   }
-  if (!edit && args.mode === "create" && original.content !== null) throw new Error("File already exists");
+  if (!edit2 && args.mode === "create" && original.content !== null) throw new Error("File already exists");
   const before = (original.content ?? "").split("\n");
   const after = updated.split("\n");
   let start = 0;
@@ -586,7 +732,7 @@ async function prepareFileApproval(root, tool, args) {
   while (end < Math.min(before.length, after.length) - start && before.at(-1 - end) === after.at(-1 - end)) end++;
   const preview = {
     file: original.relative,
-    operation: edit ? "edit" : original.content === null ? "create" : "overwrite",
+    operation: edit2 ? "edit" : original.content === null ? "create" : "overwrite",
     startLine: start + 1,
     removed: before.slice(start, before.length - end),
     added: after.slice(start, after.length - end)
@@ -1110,7 +1256,7 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
       ...typeof runtimeAgentConfig.maxTokens === "number" ? { maxTokens: runtimeAgentConfig.maxTokens } : {},
       ...typeof runtimeAgentConfig.maxToolTurns === "number" ? { maxConsecutiveToolTurns: runtimeAgentConfig.maxToolTurns } : {},
       ...runtimeAgentConfig.webSearch !== void 0 ? { webSearch: runtimeAgentConfig.webSearch } : {},
-      ...plan ? { extraTools: [plan.tool()] } : {},
+      extraTools: [...codingTools(), ...plan ? [plan.tool()] : []],
       ...humanInputAvailable ? {
         onCompletedModelBoundary: ({ response }) => {
           const calls = response.toolCalls ?? [];
@@ -1617,12 +1763,12 @@ function prepareWorkspaceEnvironment(workspaceRoot, options = {}) {
 }
 
 // core/chat-store.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 import { promises as fs5 } from "node:fs";
 import path5 from "node:path";
 function createChatId(now = /* @__PURE__ */ new Date()) {
   const timestamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
-  return `${timestamp}-${randomUUID().slice(0, 8)}`;
+  return `${timestamp}-${randomUUID2().slice(0, 8)}`;
 }
 function normalizeTimestamp(value, fallbackTimestamp) {
   if (typeof value === "string" && value.trim()) {
@@ -1676,7 +1822,7 @@ function normalizePersistedMessage(message, fallbackTimestamp) {
 async function writeJsonAtomic(filePath, value) {
   const directoryPath = path5.dirname(filePath);
   const fileName = path5.basename(filePath);
-  const temporaryPath = path5.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  const temporaryPath = path5.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID2()}.tmp`);
   await fs5.mkdir(directoryPath, { recursive: true });
   await fs5.writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}
 `, "utf8");
@@ -1685,7 +1831,7 @@ async function writeJsonAtomic(filePath, value) {
 async function writeTextAtomic(filePath, text) {
   const directoryPath = path5.dirname(filePath);
   const fileName = path5.basename(filePath);
-  const temporaryPath = path5.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  const temporaryPath = path5.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID2()}.tmp`);
   await fs5.mkdir(directoryPath, { recursive: true });
   await fs5.writeFile(temporaryPath, text, "utf8");
   await fs5.rename(temporaryPath, filePath);
@@ -2525,7 +2671,17 @@ function summarizePathExistsResult(result, forcedDurationMs) {
 }
 function summarizeWriteFileResult(result, forcedDurationMs) {
   const record = parseJsonRecord2(result);
-  const bytes = readFirstNumber(record, "bytesWritten", "bytes", "size") ?? (typeof result === "string" ? Buffer.byteLength(result, "utf8") : null);
+  if (!inferOk(record, false)) {
+    return {
+      name: "write_file",
+      ok: false,
+      durationMs: forcedDurationMs,
+      raw: result,
+      summary: "write failed",
+      preview: typeof result === "string" ? previewLines(result, 2) : void 0
+    };
+  }
+  const bytes = readFirstNumber(record, "bytesWritten", "bytes", "size");
   return {
     name: "write_file",
     ok: inferOk(record, true),
@@ -2621,9 +2777,27 @@ function summarizeResolveObjectResult(result, forcedDurationMs) {
 function summarizeSearchContentResult(result, forcedDurationMs) {
   const record = parseJsonRecord2(result);
   const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
-  const ok = inferOk(record, true);
-  if (!ok) {
-    return summarizeGenericToolResult(result, "search_content", forcedDurationMs);
+  if (Array.isArray(record?.matches)) {
+    const hits = record.matches.filter((row) => !row.context);
+    const first = hits[0];
+    return {
+      name: "search_content",
+      ok: true,
+      durationMs,
+      raw: result,
+      summary: hits.length + (hits.length === 1 ? " match" : " matches") + (record.truncated ? " \xB7 truncated" : ""),
+      preview: first ? [truncateOneLine(first.path + ":" + first.line, MAX_PREVIEW_LINE_WIDTH)] : void 0
+    };
+  }
+  if (!inferOk(record, false)) {
+    return {
+      name: "search_content",
+      ok: false,
+      durationMs,
+      raw: result,
+      summary: "search failed",
+      preview: typeof result === "string" ? previewLines(result, 2) : void 0
+    };
   }
   const data = readDataField(result);
   const matches = Array.isArray(data) ? data.filter(isRecord3) : [];
@@ -2808,7 +2982,7 @@ function summarizeToolCall(toolName, args) {
   if (toolName === "path_exists" && record) {
     return { name: toolName, summary: summarizePathExistsCall(record), args: record };
   }
-  if (toolName === "search_files" && record) {
+  if ((toolName === "search_files" || toolName === "search_content") && record) {
     return { name: toolName, summary: summarizePathLikeCall(record, "query", "pattern", "glob", "includePattern"), args: record };
   }
   if (toolName === "list_files" && record) {
@@ -2817,7 +2991,7 @@ function summarizeToolCall(toolName, args) {
   if (isReadFileLikeToolName(toolName) && record) {
     return { name: toolName, summary: summarizePathLikeCall(record, "filePath", "path"), args: record };
   }
-  if ((toolName === "write_file" || toolName === "create_directory") && record) {
+  if ((toolName === "write_file" || toolName === "edit_file" || toolName === "create_directory") && record) {
     return { name: toolName, summary: summarizePathLikeCall(record, "filePath", "path"), args: record };
   }
   return { name: toolName, summary: summarizeGenericCall(args), args };
@@ -2837,6 +3011,18 @@ function summarizeToolResult(toolName, result, durationMs, callArgs) {
   }
   if (toolName === "path_exists") {
     return summarizePathExistsResult(result, durationMs);
+  }
+  if (toolName === "edit_file") {
+    const record = parseJsonRecord2(result);
+    const ok = record?.ok === true;
+    return {
+      name: toolName,
+      durationMs,
+      raw: result,
+      ok,
+      summary: ok ? "updated at line " + record.startLine : "edit failed",
+      preview: !ok && typeof result === "string" ? previewLines(result, 2) : void 0
+    };
   }
   if (toolName === "write_file") {
     return summarizeWriteFileResult(result, durationMs);

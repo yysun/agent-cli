@@ -60,6 +60,7 @@ import type {
 
 import { buildSkillInventoryMessage, isGlobalSkillLoadingEnabled } from './agent-files.js';
 import { GLOBAL_SKILLS_ROOTS, SKILLS_ROOT, WORKSPACE_ROOT } from './paths.js';
+import { codingTools } from './vendor/coding-tools.js';
 import { prepareFileApproval } from './file-approval.js';
 import { PLAN_TOOL_NAME, TurnPlan } from './turn-plan.js';
 import type { TurnPlanSnapshot } from './turn-plan.js';
@@ -775,7 +776,7 @@ export async function runChatTurn({
       ...(typeof runtimeAgentConfig.maxTokens === 'number' ? { maxTokens: runtimeAgentConfig.maxTokens } : {}),
       ...(typeof runtimeAgentConfig.maxToolTurns === 'number' ? { maxConsecutiveToolTurns: runtimeAgentConfig.maxToolTurns } : {}),
       ...(runtimeAgentConfig.webSearch !== undefined ? { webSearch: runtimeAgentConfig.webSearch } : {}),
-      ...(plan ? { extraTools: [plan.tool()] } : {}),
+      extraTools: [...codingTools(), ...(plan ? [plan.tool()] : [])],
       ...(humanInputAvailable ? {
         onCompletedModelBoundary: ({ response }) => {
           // The runtime returns a batch holding a host-owned call whole, and the hosts here

@@ -90,6 +90,39 @@ Unfinished. The reply can end with one concrete next step when there is a useful
 follow-up. Provider errors, empty or truncated replies, and a stray `blocked`
 call fail the turn: nothing on stdout, the message on stderr, exit code 1.
 
+## Coding tasks
+
+Run from a project directory to inspect and approve changes.
+
+```sh
+agent-cli --tool-permission ask --verbose "Fix the failing addition test and run it again."
+```
+
+The CLI offers two coding tools in both interactive and one-shot sessions.
+
+- `search_content` uses ripgrep (`rg` on PATH outside the workspace). Install ripgrep for
+  content search and the offline tests. Literal search is the default. Regex, file globs
+  (directory filters require Node 22.5+) and up to five lines of context are available.
+  It honors workspace ignore files, skips hidden files, links and common output and dependency
+  folders, and returns up to 100 rows of 500 characters. Narrow large queries. `search_files`
+  continues to find files by name.
+- `edit_file` changes one unique exact match in a workspace text file. A missing or ambiguous
+  match requires a fresh read or more context. It replaces the file atomically after checking
+  its contents and permissions again. Keep external writers idle during the final check and rename.
+  Replacement preserves ordinary permissions but creates a new inode. Both coding tools limit
+  source files to 1 MiB. `write_file` still supports deliberate full rewrites and new files.
+
+In `ask` mode review the program, argument array and working directory before approving a command.
+Commands run with your account's privileges. Arguments may contain sensitive values.
+File prompts show the path, starting line and removed and added lines as quoted text.
+Unsafe paths, binary files, linked files, existing files over 1 MiB and previews exceeding
+200 lines per side or 16,000 characters cannot be approved. Split large changes into smaller edits.
+A file changed after preview requires fresh approval. A denied batch never starts.
+If an earlier approved operation changes a later target, the later write fails and earlier work stays.
+
+With `--verbose`, check the command exit status and any timeout, abort or truncation notice.
+A successful CLI turn only means the model replied. Check the individual test outcomes.
+
 ## Runtime Settings
 
 Tool permission modes:
