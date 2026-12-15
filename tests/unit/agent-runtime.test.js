@@ -153,6 +153,21 @@ describe('agent-runtime', () => {
     expect(() => validateRuntimeEnvironment({}, { ...config, maxTokens: 4096 })).toThrow('AGENT_CLI_MAX_TOKENS');
   });
 
+  it('selects Claude Code separately from the Anthropic API provider', async () => {
+    const { validateRuntimeEnvironment } = await import('../../core/agent-runtime.js');
+    const env = { ANTHROPIC_API_KEY: 'api-only' };
+    const config = { provider: 'claude-code' };
+    expect(validateRuntimeEnvironment(env, config)).toEqual({
+      provider: 'claude-code', model: 'sonnet', providers: { 'claude-code': {} },
+    });
+    expect(validateRuntimeEnvironment({}, { ...config, model: 'opus' }).model).toBe('opus');
+    expect(validateRuntimeEnvironment(env, { provider: 'anthropic', model: 'fixture' }).providers)
+      .toEqual({ anthropic: { apiKey: 'api-only' } });
+    expect(() => validateRuntimeEnvironment({}, { ...config, baseUrl: 'https://example.org' })).toThrow('--base-url');
+    expect(() => validateRuntimeEnvironment({}, { ...config, temperature: 0 })).toThrow('AGENT_CLI_TEMPERATURE');
+    expect(() => validateRuntimeEnvironment({}, { ...config, maxTokens: 1024 })).toThrow('AGENT_CLI_MAX_TOKENS');
+  });
+
   it('reads ChatGPT selection from the workspace settings', async () => {
     vi.stubEnv('AGENT_CLI_PROVIDER', 'chatgpt');
     vi.stubEnv('AGENT_CLI_MODEL', 'workspace-model');

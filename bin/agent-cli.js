@@ -670,6 +670,7 @@ var BUILT_INS_WITHOUT_HUMAN_INPUT = {
 };
 var SUPPORTED_PROVIDERS = /* @__PURE__ */ new Set([
   "chatgpt",
+  "claude-code",
   "openai",
   "anthropic",
   "google",
@@ -680,6 +681,7 @@ var SUPPORTED_PROVIDERS = /* @__PURE__ */ new Set([
 ]);
 var DEFAULT_MODELS = {
   chatgpt: "gpt-6.3-astra",
+  "claude-code": "sonnet",
   openai: "gpt-5"
 };
 function resolveRuntimeSelection(environment = process.env, agentConfig) {
@@ -731,6 +733,7 @@ function requireEnvironmentVariable(environment, variableName) {
 function resolveProviderConfig(provider, environment, baseUrl) {
   switch (provider) {
     case "chatgpt":
+    case "claude-code":
       return {};
     case "openai":
       return {
@@ -776,8 +779,9 @@ function validateRuntimeEnvironment(environment = process.env, agentConfig = {})
     throw new Error(`Unsupported LLM provider: ${configuredProvider}`);
   }
   const provider = normalizedProvider;
-  if (provider === "chatgpt" && (agentConfig.temperature !== void 0 || agentConfig.maxTokens !== void 0)) {
-    throw new Error("ChatGPT via Codex does not support --temperature or --max-tokens. Unset AGENT_CLI_TEMPERATURE and AGENT_CLI_MAX_TOKENS.");
+  if ((provider === "chatgpt" || provider === "claude-code") && (agentConfig.temperature !== void 0 || agentConfig.maxTokens !== void 0)) {
+    const name = provider === "chatgpt" ? "ChatGPT via Codex" : "Claude Code";
+    throw new Error(`${name} does not support --temperature or --max-tokens. Unset AGENT_CLI_TEMPERATURE and AGENT_CLI_MAX_TOKENS.`);
   }
   const providerConfig = resolveProviderConfig(provider, environment, agentConfig.baseUrl);
   const model = runtimeSelection.model || (provider === "azure" && "deployment" in providerConfig ? providerConfig.deployment : "");
@@ -3584,6 +3588,7 @@ function usageText() {
     "Runtime options override environment settings for this run:",
     "  --provider <name>                 --model <name>",
     "  --provider chatgpt                Use ChatGPT sign-in from codex login",
+    "  --provider claude-code            Use claude auth login --claudeai (anthropic uses an API key)",
     "  --base-url <url>                  API root for openai-compatible or ollama",
     "  --temperature <number>            --max-tokens <number>",
     "  --tool-permission <auto|ask|read> --reasoning-effort <level>",
@@ -3599,6 +3604,7 @@ function usageText() {
     '  agent-cli --stream-off "What should I do first?"',
     '  agent-cli --workspace /path/to/workspace "Summarize this repo"',
     '  agent-cli --provider chatgpt "Inspect the failing tests"',
+    '  agent-cli --provider claude-code "Inspect the failing tests"',
     '  agent-cli --provider ollama --model my-model --base-url http://localhost:11434/v1 "Hello"',
     '  agent-cli --provider google --model gemini-2.5-pro "Summarize this repo"'
   ].join("\n");

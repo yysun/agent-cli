@@ -207,6 +207,22 @@ When switching from the example `.env`, remove the Ollama model or replace it, a
 
 The linked runtime sends conversation history, tool definitions and results through [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/). Subscription limits apply. Agent CLI keeps its normal tool permissions and chat storage. Each model call starts a fresh Codex process, so replies arrive a turn at a time. Codex web search is disabled.
 
+### Claude Code subscription
+
+Use your own [Claude Code installation](https://code.claude.com/docs/en/quickstart) on PATH. Sign in through Claude Code, then run Agent CLI.
+
+```sh
+claude auth login --claudeai
+claude auth status
+agent-cli --provider claude-code "Inspect the failing tests"
+```
+
+Set `AGENT_CLI_PROVIDER=claude-code` in the workspace `.env` to reuse this selection. The default model is `sonnet`. Remove any old `AGENT_CLI_MODEL` or set it to a Claude model available on your plan. Flags override workspace settings.
+
+The provider requires a first-party Claude subscription login. For a sign-in error, check `claude auth status` and sign in again. The separate `anthropic` provider uses an API key. Omit `--base-url`, `AGENT_CLI_TEMPERATURE` and `AGENT_CLI_MAX_TOKENS`. Supported reasoning efforts are default, low, medium and high.
+
+The linked runtime sends each turn's messages, tool definitions and results through [Claude Code print mode](https://code.claude.com/docs/en/headless). Responses arrive one model turn at a time. Agent CLI retains chat storage and tool approvals. Claude Code's native tools and search are disabled. [Plan usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) and any extra usage settings on the account apply.
+
 ### Custom API endpoints
 
 `--base-url` overrides `OPENAI_COMPATIBLE_BASE_URL` or `OLLAMA_BASE_URL` for one
