@@ -336,70 +336,32 @@ function countMatches(result: unknown): number | null {
   return readFirstNumber(record, 'count', 'matchCount', 'total');
 }
 
+// Match only the runtime header. Output from a program may itself contain status lines.
+function shellRecord(result: unknown): JsonRecord | null {
+  const json = parseJsonRecord(result);
+  if (json || typeof result !== 'string') return json;
+  const match = /^status: (success|failed)\nexit_code: (null|-?\d+)\naborted: (true|false)\ntimed_out: (true|false)\ntruncated: (true|false)\nstdout:\n([\s\S]*)\nstderr:\n([\s\S]*)$/.exec(result);
+  if (!match) return null;
+  const [, status, code, aborted, timeout, truncated, stdout, stderr] = match;
+  return { status, exit_code: code === 'null' ? null : Number(code), aborted: aborted === 'true',
+    timed_out: timeout === 'true', truncated: truncated === 'true', stdout, stderr };
+}
+
 function summarizeShellToolResult(result: unknown, forcedDurationMs?: number): ToolResultView {
-  const record = parseJsonRecord(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record, 'duration_ms', 'durationMs') ?? undefined;
-  const exitCode = readFirstNumber(record, 'exit_code', 'exitCode');
-  const aborted = readFirstBoolean(record, 'aborted') === true;
-  const timedOut = readFirstBoolean(record, 'timed_out', 'timedOut') === true;
-  const stdout = readFirstString(record, 'stdout');
-  const stderr = readFirstString(record, 'stderr');
-  const ok = !aborted && !timedOut && (exitCode === null ? inferOk(record, true) : exitCode === 0);
-
-  if (timedOut) {
-    return {
-      name: 'shell_cmd',
-      ok: false,
-      durationMs,
-      summary: 'timed out',
-      preview: stderr ? previewLines(stderr, 3) : undefined,
-      raw: result,
-    };
-  }
-
-  if (aborted) {
-    return {
-      name: 'shell_cmd',
-      ok: false,
-      durationMs,
-      summary: 'aborted',
-      preview: stderr ? previewLines(stderr, 3) : undefined,
-      raw: result,
-    };
-  }
-
-  if (!ok) {
-    return {
-      name: 'shell_cmd',
-      ok: false,
-      durationMs,
-      summary: extractMeaningfulLine(stderr)
-        ?? extractMeaningfulLine(record?.error)
-        ?? extractMeaningfulLine(stdout)
-        ?? (exitCode === null ? 'command failed' : `exit ${exitCode}`),
-      preview: stderr ? previewLines(stderr, 3) : undefined,
-      raw: result,
-    };
-  }
-
-  if (stdout) {
-    const lineCount = countLines(stdout);
-    return {
-      name: 'shell_cmd',
-      ok: true,
-      durationMs,
-      summary: `stdout ${formatLineCount(lineCount)}`,
-      preview: previewLines(stdout, Math.min(MAX_PREVIEW_LINES, lineCount || 1)),
-      raw: result,
-    };
-  }
-
+  const record = shellRecord(result);
+  const exit = readFirstNumber(record, 'exit_code', 'exitCode');
+  const timeout = readFirstBoolean(record, 'timed_out', 'timedOut');
+  const aborted = readFirstBoolean(record, 'aborted');
+  const ok = !timeout && !aborted && exit === 0 && record?.status !== 'failed' && record?.ok !== false;
+  const output = readFirstString(record, ...(ok ? ['stdout', 'stderr'] : ['stderr', 'stdout', 'error', 'message']));
+  const status = timeout ? 'timed out' : aborted ? 'aborted'
+    : exit !== null ? (exit === 0 && !ok ? 'failed' : 'exit ' + exit)
+    : record?.status === 'failed' || record?.ok === false ? 'failed' : 'unknown exit status';
   return {
-    name: 'shell_cmd',
-    ok: true,
-    durationMs,
-    summary: exitCode === null ? 'completed' : `exit ${exitCode}`,
-    raw: result,
+    name: 'shell_cmd', ok, raw: result,
+    durationMs: forcedDurationMs ?? readFirstNumber(record, 'duration_ms', 'durationMs') ?? undefined,
+    summary: status + (record?.truncated === true ? ' · output truncated' : ''),
+    preview: previewLines(output ?? (typeof result === 'string' && !record ? result : ''), MAX_PREVIEW_LINES),
   };
 }
 

@@ -60,6 +60,7 @@ import type {
 
 import { buildSkillInventoryMessage, isGlobalSkillLoadingEnabled } from './agent-files.js';
 import { GLOBAL_SKILLS_ROOTS, SKILLS_ROOT, WORKSPACE_ROOT } from './paths.js';
+import { prepareFileApproval } from './file-approval.js';
 import { PLAN_TOOL_NAME, TurnPlan } from './turn-plan.js';
 import type { TurnPlanSnapshot } from './turn-plan.js';
 
@@ -760,6 +761,7 @@ export async function runChatTurn({
     let turnCancellation: ChatTurnCancellation | null = null;
     let pendingToolCalls: any[] = [];
 
+    const approvedFiles = new WeakMap<object, () => Promise<void>>();
     const completionOptions: LLMRuntimeCompleteOptions = {
       environment: runtime,
       // Like Claude Code and Codex, a plain reply (no tool calls) ends the turn and is the output.
@@ -796,16 +798,29 @@ export async function runChatTurn({
             message: `Tool execution denied: approval is unavailable for ${toolName}.`,
           };
         }
-        return approvalGate.requestApproval({
+        const file = toolName === 'edit_file' || toolName === 'write_file'
+          ? await prepareFileApproval(WORKSPACE_ROOT, toolName, parsedArguments)
+          : undefined;
+        const decision = await approvalGate.requestApproval({
           toolCallId: toolCall.id,
           toolName,
           arguments: parsedArguments,
+          ...(file ? { filePreview: file.preview } : {}),
+          ...(toolName === 'shell_cmd' ? { workspace: WORKSPACE_ROOT } : {}),
         });
+        if (file && decision.decision === 'approve') approvedFiles.set(toolCall, file.recheck);
+        return decision;
       },
-      ...(plan || typeof handleToolCall === 'function'
+      ...(executionContext.toolPermission === 'ask' || plan || typeof handleToolCall === 'function'
         ? {
           onToolCall: async ({ toolCall, toolName, parsedArguments, context, executeDefault }) => {
             if (plan && toolName === PLAN_TOOL_NAME) return { handled: false };
+            if (executionContext.toolPermission === 'ask' && (toolName === 'edit_file' || toolName === 'write_file')) {
+              const recheck = approvedFiles.get(toolCall);
+              if (!recheck) throw new Error('Missing file approval');
+              approvedFiles.delete(toolCall);
+              await recheck();
+            }
             if (typeof onToolCall === 'function' && !emittedToolCallIds.has(toolCall.id)) {
               emittedToolCallIds.add(toolCall.id);
               toolStartTimes.set(toolCall.id, Date.now());

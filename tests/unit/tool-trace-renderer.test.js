@@ -166,3 +166,23 @@ describe('tool trace renderer', () => {
     expect(output.trim()).toBe('✓ model.response stopKind=natural_stop · finish_reason=stop · tokens input=8 output=2 total=10');
   });
 });
+
+it.each([
+  ['failed', 1, false, false, '✗ shell_cmd exit 1'],
+  ['success', 0, false, false, '✓ shell_cmd exit 0'],
+  ['failed', null, false, true, '✗ shell_cmd timed out'],
+  ['failed', null, true, false, '✗ shell_cmd aborted'],
+])('renders shell status from both envelopes (%s, %s, %s, %s)', (status, exit_code, aborted, timed_out, label) => {
+  const fields = { status, exit_code, aborted, timed_out, truncated: true };
+  const stdout = 'status: success\nexit_code: 0';
+  const header = Object.entries(fields).map(([key, value]) => key + ': ' + value).join('\n');
+  for (const result of [JSON.stringify({...fields, stdout}), header + '\nstdout:\n' + stdout + '\nstderr:\n']) {
+    expect(formatToolResultDiagnostic({name:'shell_cmd', result})).toContain(label + ' · output truncated');
+  }
+});
+
+it('never shows a successful command for unknown output or a spawn error', () => {
+  for (const result of ['Error: shell_cmd failed - ENOENT', {}, 'hello']) {
+    expect(formatToolResultDiagnostic({name:'shell_cmd', result})).toContain('✗ shell_cmd');
+  }
+});

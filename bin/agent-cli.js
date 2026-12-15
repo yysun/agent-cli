@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // cli/src/agent-cli.ts
-import path5 from "node:path";
+import path7 from "node:path";
 import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -500,6 +500,108 @@ function buildSkillInventoryMessage(skills) {
   ].join("\n");
 }
 
+// core/vendor/coding-tools.ts
+import { execFile } from "node:child_process";
+import { constants, promises as fs3 } from "node:fs";
+import path3 from "node:path";
+import { promisify } from "node:util";
+var maxBytes = 1024 * 1024;
+var run = promisify(execFile);
+function required(value, label) {
+  if (typeof value !== "string" || !value || value.includes("\0") || Buffer.from(value).toString() !== value) throw new Error(`Invalid ${label}`);
+  return value;
+}
+function inside(root, target) {
+  const rel = path3.relative(root, target);
+  return rel !== ".." && !rel.startsWith(".." + path3.sep) && !path3.isAbsolute(rel);
+}
+async function workspaceFile(root, filePath) {
+  const base = path3.resolve(required(root, "workingDirectory"));
+  const name = required(filePath, "filePath");
+  if (name.trim() !== name) throw new Error("Refusing an ambiguous file path with surrounding whitespace");
+  const relative = path3.relative(base, path3.resolve(base, name));
+  if (!relative || !inside(base, path3.resolve(base, name))) {
+    throw new Error("Expected a file inside the workspace");
+  }
+  let target = await fs3.realpath(base);
+  let stat;
+  for (const component of relative.split(path3.sep)) {
+    target = path3.join(target, component);
+    stat = await fs3.lstat(target).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (stat && stat.isSymbolicLink()) throw new Error("Refusing a symlink in the file path");
+  }
+  if (!stat) return { target, relative, content: null, mode: 0 };
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes) throw new Error("Expected a regular, single-link text file up to 1 MiB");
+  const file = await fs3.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const bytes = await file.readFile();
+    if (bytes.includes(0)) throw new Error("Cannot edit binary content");
+    const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    return { target, relative, content, mode: stat.mode & 511 };
+  } finally {
+    await file.close();
+  }
+}
+function replacement(content, args) {
+  if (content === null) throw new Error("Read the existing file before editing");
+  const oldText = required(args.oldText, "oldText");
+  const next = args.newText;
+  if (typeof next !== "string" || next.includes("\0") || Buffer.from(next).toString() !== next || oldText === next) {
+    throw new Error("Expected different, valid UTF-8 replacement text");
+  }
+  const offset = content.indexOf(oldText);
+  if (offset < 0) throw new Error("No exact match. Read the current file and retry.");
+  if (content.indexOf(oldText, offset + 1) >= 0) throw new Error("Ambiguous match. Include more surrounding text.");
+  const prefix = content.slice(0, offset);
+  const updated = prefix + next + content.slice(offset + oldText.length);
+  if (Buffer.byteLength(updated) > maxBytes) throw new Error("Edit exceeds 1 MiB");
+  const startLine = prefix.split("\n").length;
+  const lastLine = (text) => startLine + text.replace(/\n$/, "").split("\n").length - 1;
+  return {
+    updated,
+    startLine,
+    oldEndLine: lastLine(oldText),
+    newEndLine: lastLine(next),
+    diff: { removed: oldText, added: next }
+  };
+}
+
+// core/file-approval.ts
+async function prepareFileApproval(root, tool, args) {
+  const name = args.filePath ?? args.path;
+  const original = await workspaceFile(root, name);
+  const edit = tool === "edit_file" ? replacement(original.content, args) : null;
+  const updated = edit ? edit.updated : args.content;
+  if (typeof updated !== "string" || Buffer.from(updated).toString() !== updated || updated.includes("\0")) {
+    throw new Error("Approval requires valid text");
+  }
+  if (!edit && args.mode === "create" && original.content !== null) throw new Error("File already exists");
+  const before = (original.content ?? "").split("\n");
+  const after = updated.split("\n");
+  let start = 0;
+  while (start < before.length && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < Math.min(before.length, after.length) - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  const preview = {
+    file: original.relative,
+    operation: edit ? "edit" : original.content === null ? "create" : "overwrite",
+    startLine: start + 1,
+    removed: before.slice(start, before.length - end),
+    added: after.slice(start, after.length - end)
+  };
+  return {
+    preview,
+    async recheck() {
+      const current = await workspaceFile(root, name);
+      if (current.content !== original.content || current.target !== original.target || current.mode !== original.mode) {
+        throw new Error("File changed after preview. Read it again before requesting approval.");
+      }
+    }
+  };
+}
+
 // core/turn-plan.ts
 var PLAN_TOOL_NAME = "update_plan";
 var MAX_STEPS = 10;
@@ -994,6 +1096,7 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
     let failureError = null;
     let turnCancellation = null;
     let pendingToolCalls = [];
+    const approvedFiles = /* @__PURE__ */ new WeakMap();
     const completionOptions = {
       environment: runtime,
       // Like Claude Code and Codex, a plain reply (no tool calls) ends the turn and is the output.
@@ -1027,15 +1130,26 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
             message: `Tool execution denied: approval is unavailable for ${toolName}.`
           };
         }
-        return approvalGate.requestApproval({
+        const file = toolName === "edit_file" || toolName === "write_file" ? await prepareFileApproval(WORKSPACE_ROOT, toolName, parsedArguments) : void 0;
+        const decision = await approvalGate.requestApproval({
           toolCallId: toolCall.id,
           toolName,
-          arguments: parsedArguments
+          arguments: parsedArguments,
+          ...file ? { filePreview: file.preview } : {},
+          ...toolName === "shell_cmd" ? { workspace: WORKSPACE_ROOT } : {}
         });
+        if (file && decision.decision === "approve") approvedFiles.set(toolCall, file.recheck);
+        return decision;
       },
-      ...plan || typeof handleToolCall === "function" ? {
+      ...executionContext.toolPermission === "ask" || plan || typeof handleToolCall === "function" ? {
         onToolCall: async ({ toolCall, toolName, parsedArguments, context, executeDefault }) => {
           if (plan && toolName === PLAN_TOOL_NAME) return { handled: false };
+          if (executionContext.toolPermission === "ask" && (toolName === "edit_file" || toolName === "write_file")) {
+            const recheck = approvedFiles.get(toolCall);
+            if (!recheck) throw new Error("Missing file approval");
+            approvedFiles.delete(toolCall);
+            await recheck();
+          }
           if (typeof onToolCall === "function" && !emittedToolCallIds.has(toolCall.id)) {
             emittedToolCallIds.add(toolCall.id);
             toolStartTimes.set(toolCall.id, Date.now());
@@ -1366,8 +1480,8 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
 }
 
 // core/workspace-environment.ts
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 import { config as loadDotEnvConfig } from "dotenv";
 var DOTENV_ALLOWED_ENV_KEYS = /* @__PURE__ */ new Set([
   "OPENAI_API_KEY",
@@ -1434,18 +1548,18 @@ var loadedDotEnvPaths = /* @__PURE__ */ new Set();
 var workspaceDotEnvOriginalValues = /* @__PURE__ */ new Map();
 var workspaceDotEnvManagedKeys = /* @__PURE__ */ new Set();
 function resolveWorkspaceDotEnvPath(workspaceRoot = WORKSPACE_ROOT) {
-  return path3.join(workspaceRoot || process.cwd(), ".env");
+  return path4.join(workspaceRoot || process.cwd(), ".env");
 }
 function ensureDotEnvExampleFile(dotEnvPath) {
-  if (fs3.existsSync(dotEnvPath)) {
+  if (fs4.existsSync(dotEnvPath)) {
     return;
   }
-  const examplePath = path3.join(path3.dirname(dotEnvPath), ".env.example");
-  if (fs3.existsSync(examplePath)) {
+  const examplePath = path4.join(path4.dirname(dotEnvPath), ".env.example");
+  if (fs4.existsSync(examplePath)) {
     return;
   }
   try {
-    fs3.writeFileSync(examplePath, DOTENV_EXAMPLE_CONTENT, { encoding: "utf8", flag: "wx" });
+    fs4.writeFileSync(examplePath, DOTENV_EXAMPLE_CONTENT, { encoding: "utf8", flag: "wx" });
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") {
       return;
@@ -1504,8 +1618,8 @@ function prepareWorkspaceEnvironment(workspaceRoot, options = {}) {
 
 // core/chat-store.ts
 import { randomUUID } from "node:crypto";
-import { promises as fs4 } from "node:fs";
-import path4 from "node:path";
+import { promises as fs5 } from "node:fs";
+import path5 from "node:path";
 function createChatId(now = /* @__PURE__ */ new Date()) {
   const timestamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
   return `${timestamp}-${randomUUID().slice(0, 8)}`;
@@ -1560,21 +1674,21 @@ function normalizePersistedMessage(message, fallbackTimestamp) {
   };
 }
 async function writeJsonAtomic(filePath, value) {
-  const directoryPath = path4.dirname(filePath);
-  const fileName = path4.basename(filePath);
-  const temporaryPath = path4.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
-  await fs4.mkdir(directoryPath, { recursive: true });
-  await fs4.writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}
+  const directoryPath = path5.dirname(filePath);
+  const fileName = path5.basename(filePath);
+  const temporaryPath = path5.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  await fs5.mkdir(directoryPath, { recursive: true });
+  await fs5.writeFile(temporaryPath, `${JSON.stringify(value, null, 2)}
 `, "utf8");
-  await fs4.rename(temporaryPath, filePath);
+  await fs5.rename(temporaryPath, filePath);
 }
 async function writeTextAtomic(filePath, text) {
-  const directoryPath = path4.dirname(filePath);
-  const fileName = path4.basename(filePath);
-  const temporaryPath = path4.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
-  await fs4.mkdir(directoryPath, { recursive: true });
-  await fs4.writeFile(temporaryPath, text, "utf8");
-  await fs4.rename(temporaryPath, filePath);
+  const directoryPath = path5.dirname(filePath);
+  const fileName = path5.basename(filePath);
+  const temporaryPath = path5.join(directoryPath, `.${fileName}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  await fs5.mkdir(directoryPath, { recursive: true });
+  await fs5.writeFile(temporaryPath, text, "utf8");
+  await fs5.rename(temporaryPath, filePath);
 }
 async function writeJsonlAtomic(filePath, values) {
   const serialized = values.length > 0 ? `${values.map((value) => JSON.stringify(value)).join("\n")}
@@ -1585,14 +1699,14 @@ async function appendJsonl(filePath, values) {
   if (!Array.isArray(values) || values.length === 0) {
     return;
   }
-  await fs4.mkdir(path4.dirname(filePath), { recursive: true });
+  await fs5.mkdir(path5.dirname(filePath), { recursive: true });
   const serialized = `${values.map((value) => JSON.stringify(value)).join("\n")}
 `;
-  await fs4.appendFile(filePath, serialized, "utf8");
+  await fs5.appendFile(filePath, serialized, "utf8");
 }
 async function readJsonIfPresent(filePath) {
   try {
-    return JSON.parse(await fs4.readFile(filePath, "utf8"));
+    return JSON.parse(await fs5.readFile(filePath, "utf8"));
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
       return null;
@@ -1602,7 +1716,7 @@ async function readJsonIfPresent(filePath) {
 }
 async function pathExists(filePath) {
   try {
-    await fs4.access(filePath);
+    await fs5.access(filePath);
     return true;
   } catch {
     return false;
@@ -1617,7 +1731,7 @@ async function ensureTextFile(filePath, defaultText = "") {
 async function readJsonl(filePath) {
   let rawContent;
   try {
-    rawContent = await fs4.readFile(filePath, "utf8");
+    rawContent = await fs5.readFile(filePath, "utf8");
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
       throw new Error(`Missing chat session file: ${filePath}`);
@@ -1680,7 +1794,7 @@ async function loadChatMetadata(chatId) {
   const metadataPath = buildChatMetadataPath(chatId);
   let rawContent;
   try {
-    rawContent = await fs4.readFile(metadataPath, "utf8");
+    rawContent = await fs5.readFile(metadataPath, "utf8");
   } catch {
     throw new Error(`Missing chat session file: ${buildChatMessagesPath(chatId)}`);
   }
@@ -1705,7 +1819,7 @@ async function loadChatById(chatId) {
 async function listPersistedChats() {
   await ensureWorkspaceStorage();
   const currentChatId = await readCurrentChatId();
-  const entries = await fs4.readdir(CHATS_ROOT, { withFileTypes: true });
+  const entries = await fs5.readdir(CHATS_ROOT, { withFileTypes: true });
   const chats = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) {
@@ -2108,6 +2222,9 @@ function createPendingDisplay(output) {
   };
 }
 
+// cli/src/tool-approval-ui.ts
+import path6 from "node:path";
+
 // cli/src/tool-trace-renderer.ts
 var MAX_COMMAND_WIDTH = 100;
 var MAX_PREVIEW_LINES = 5;
@@ -2330,62 +2447,37 @@ function countMatches(result) {
   }
   return readFirstNumber(record, "count", "matchCount", "total");
 }
+function shellRecord(result) {
+  const json = parseJsonRecord2(result);
+  if (json || typeof result !== "string") return json;
+  const match = /^status: (success|failed)\nexit_code: (null|-?\d+)\naborted: (true|false)\ntimed_out: (true|false)\ntruncated: (true|false)\nstdout:\n([\s\S]*)\nstderr:\n([\s\S]*)$/.exec(result);
+  if (!match) return null;
+  const [, status, code, aborted, timeout, truncated, stdout, stderr] = match;
+  return {
+    status,
+    exit_code: code === "null" ? null : Number(code),
+    aborted: aborted === "true",
+    timed_out: timeout === "true",
+    truncated: truncated === "true",
+    stdout,
+    stderr
+  };
+}
 function summarizeShellToolResult(result, forcedDurationMs) {
-  const record = parseJsonRecord2(result);
-  const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
-  const exitCode = readFirstNumber(record, "exit_code", "exitCode");
-  const aborted = readFirstBoolean(record, "aborted") === true;
-  const timedOut = readFirstBoolean(record, "timed_out", "timedOut") === true;
-  const stdout = readFirstString(record, "stdout");
-  const stderr = readFirstString(record, "stderr");
-  const ok = !aborted && !timedOut && (exitCode === null ? inferOk(record, true) : exitCode === 0);
-  if (timedOut) {
-    return {
-      name: "shell_cmd",
-      ok: false,
-      durationMs,
-      summary: "timed out",
-      preview: stderr ? previewLines(stderr, 3) : void 0,
-      raw: result
-    };
-  }
-  if (aborted) {
-    return {
-      name: "shell_cmd",
-      ok: false,
-      durationMs,
-      summary: "aborted",
-      preview: stderr ? previewLines(stderr, 3) : void 0,
-      raw: result
-    };
-  }
-  if (!ok) {
-    return {
-      name: "shell_cmd",
-      ok: false,
-      durationMs,
-      summary: extractMeaningfulLine(stderr) ?? extractMeaningfulLine(record?.error) ?? extractMeaningfulLine(stdout) ?? (exitCode === null ? "command failed" : `exit ${exitCode}`),
-      preview: stderr ? previewLines(stderr, 3) : void 0,
-      raw: result
-    };
-  }
-  if (stdout) {
-    const lineCount = countLines(stdout);
-    return {
-      name: "shell_cmd",
-      ok: true,
-      durationMs,
-      summary: `stdout ${formatLineCount(lineCount)}`,
-      preview: previewLines(stdout, Math.min(MAX_PREVIEW_LINES, lineCount || 1)),
-      raw: result
-    };
-  }
+  const record = shellRecord(result);
+  const exit = readFirstNumber(record, "exit_code", "exitCode");
+  const timeout = readFirstBoolean(record, "timed_out", "timedOut");
+  const aborted = readFirstBoolean(record, "aborted");
+  const ok = !timeout && !aborted && exit === 0 && record?.status !== "failed" && record?.ok !== false;
+  const output = readFirstString(record, ...ok ? ["stdout", "stderr"] : ["stderr", "stdout", "error", "message"]);
+  const status = timeout ? "timed out" : aborted ? "aborted" : exit !== null ? exit === 0 && !ok ? "failed" : "exit " + exit : record?.status === "failed" || record?.ok === false ? "failed" : "unknown exit status";
   return {
     name: "shell_cmd",
-    ok: true,
-    durationMs,
-    summary: exitCode === null ? "completed" : `exit ${exitCode}`,
-    raw: result
+    ok,
+    raw: result,
+    durationMs: forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0,
+    summary: status + (record?.truncated === true ? " \xB7 output truncated" : ""),
+    preview: previewLines(output ?? (typeof result === "string" && !record ? result : ""), MAX_PREVIEW_LINES)
   };
 }
 function summarizeSearchFilesResult(result, forcedDurationMs) {
@@ -2416,10 +2508,10 @@ function summarizePathExistsResult(result, forcedDurationMs) {
   const durationMs = forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0;
   const ok = inferOk(record, true);
   const exists = readFirstBoolean(record, "exists");
-  const path6 = readFirstString(record, "path", "filePath");
+  const path8 = readFirstString(record, "path", "filePath");
   const type = readFirstString(record, "type", "kind");
   const preview = [
-    path6 ? truncateOneLine(`path: ${path6}`, MAX_PREVIEW_LINE_WIDTH) : null,
+    path8 ? truncateOneLine(`path: ${path8}`, MAX_PREVIEW_LINE_WIDTH) : null,
     type ? `type: ${type}` : null
   ].filter((line) => line !== null);
   return {
@@ -2574,7 +2666,7 @@ function summarizeReadContentResult(result, forcedDurationMs) {
   const data = parseJsonRecord2(readDataField(result));
   const contentType = readFirstString(data, "contentType") ?? "content";
   const contentEncoding = readFirstString(data, "contentEncoding") ?? "utf8";
-  const path6 = readFirstString(data, "path");
+  const path8 = readFirstString(data, "path");
   const content = readFirstString(data, "content");
   const sizeSummary = contentEncoding === "base64" ? "base64" : content === null ? null : formatLineCount(countLines(content));
   const summary = sizeSummary ? `${contentType} \xB7 ${sizeSummary}` : contentType;
@@ -2583,7 +2675,7 @@ function summarizeReadContentResult(result, forcedDurationMs) {
     ok: true,
     durationMs,
     summary,
-    preview: path6 ? [`path: ${truncateOneLine(path6, MAX_PREVIEW_LINE_WIDTH - 6)}`] : void 0,
+    preview: path8 ? [`path: ${truncateOneLine(path8, MAX_PREVIEW_LINE_WIDTH - 6)}`] : void 0,
     raw: result
   };
 }
@@ -2595,13 +2687,13 @@ function summarizeAiwContentMutationResult(toolName, result, forcedDurationMs) {
     return summarizeGenericToolResult(result, toolName, forcedDurationMs);
   }
   const data = isRecord3(record?.data) ? record.data : null;
-  const path6 = readFirstString(data, "path") ?? readFirstString(record, "path");
+  const path8 = readFirstString(data, "path") ?? readFirstString(record, "path");
   const summary = toolName === "delete_content" ? "deleted" : toolName === "create_content" || readFirstBoolean(data, "created") === true ? "created" : "updated";
   return {
     name: toolName,
     ok: true,
     durationMs,
-    summary: path6 ? `${summary} \xB7 ${truncateOneLine(path6, MAX_PREVIEW_LINE_WIDTH)}` : summary,
+    summary: path8 ? `${summary} \xB7 ${truncateOneLine(path8, MAX_PREVIEW_LINE_WIDTH)}` : summary,
     raw: result
   };
 }
@@ -2858,19 +2950,44 @@ function readToolApprovalName(request) {
   const toolName = String(request?.toolName ?? "").trim();
   return toolName || "unknown_tool";
 }
+function escapeControls(value) {
+  return value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => JSON.stringify(ch).slice(1, -1) === ch ? "\\u{" + ch.codePointAt(0).toString(16) + "}" : JSON.stringify(ch).slice(1, -1));
+}
+function quoted(value) {
+  return escapeControls(JSON.stringify(value));
+}
 function formatToolApprovalCheckpoint(request) {
-  const toolName = readToolApprovalName(request);
-  const view = summarizeToolCall(toolName, request?.arguments);
-  const summary = String(view.summary ?? "").trim();
-  return [
-    "",
-    `Approve tool call: ${toolName}`,
-    ...summary ? [`  ${summary}`] : [],
-    ""
-  ].join("\n");
+  const tool = readToolApprovalName(request);
+  const lines = ["", "Approve tool call: " + escapeControls(tool)];
+  if (tool === "shell_cmd") {
+    const args = request.arguments;
+    const params = args.parameters ?? [];
+    if (typeof args.command !== "string" || !Array.isArray(params) || params.some((p) => typeof p !== "string")) {
+      throw new Error("Cannot preview command arguments");
+    }
+    const directory = typeof args.directory === "string" && args.directory.trim() ? args.directory : ".";
+    lines.push(
+      "  directory: " + quoted(path6.resolve(request.workspace ?? process.cwd(), directory)),
+      "  argv: " + quoted([args.command.trim(), ...params])
+    );
+  } else if (tool === "edit_file" || tool === "write_file") {
+    const file = request.filePreview;
+    if (!file) throw new Error("Missing file preview");
+    lines.push("  " + file.operation + " " + quoted(file.file) + " at line " + file.startLine);
+    for (const [sign, rows] of [["-", file.removed], ["+", file.added]]) {
+      if (rows.length > 200) throw new Error("Too many lines to approve. Request a smaller change.");
+      for (const row of rows) lines.push(sign + " " + quoted(row));
+    }
+    if (!file.removed.length && !file.added.length) lines.push("  No text changes");
+  } else {
+    lines.push("  " + escapeControls(summarizeToolCall(tool, request.arguments).summary));
+  }
+  const preview = lines.join("\n") + "\n";
+  if (preview.length > 16e3) throw new Error("Too large to approve. Request a smaller change.");
+  return preview;
 }
 function createToolApprovalPromptText(request) {
-  return `Approve ${readToolApprovalName(request)}? [y/N]: `;
+  return `Approve ${escapeControls(readToolApprovalName(request))}? [y/N]: `;
 }
 function createCliApprovalGate(options) {
   return {
@@ -3543,7 +3660,7 @@ function isCliEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url
   try {
     return realpathSync(argvPath) === realpathSync(fileURLToPath(moduleUrl));
   } catch {
-    return pathToFileURL(path5.resolve(argvPath)).href === moduleUrl;
+    return pathToFileURL(path7.resolve(argvPath)).href === moduleUrl;
   }
 }
 function parseArguments(argv) {

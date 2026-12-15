@@ -5,7 +5,7 @@
  * - Turn runtime tool-approval requests into terminal prompts when tool permission is `ask`.
  *
  * Key features:
- * - Renders the tool name plus a bounded argument summary so a prompt cannot dump a full payload.
+ * - Shows escaped command arguments and file changes. Oversized approvals fail closed.
  * - Denies by default: an unanswerable prompt returns a denial reason instead of blocking the turn.
  * - Leaves host-owned human-input tools ungated so they produce one prompt, not two.
  *
@@ -13,6 +13,7 @@
  * - 2026-07-28: Returned explicit 0.7 approve/cancel decisions with fail-closed reasons.
  * - 2026-07-27: Added the CLI approval gate so `--tool-permission ask` actually prompts.
  */
+import path from 'node:path';
 import type { LLMRuntimeToolApprovalResponse } from 'llm-runtime';
 import { isHumanInputToolName } from './human-input-ui.js';
 import { summarizeToolCall } from './tool-trace-renderer.js';
@@ -29,6 +30,8 @@ export interface ToolApprovalRequest {
   toolCallId?: unknown;
   toolName?: unknown;
   arguments?: unknown;
+  workspace?: string;
+  filePreview?: { file: string; operation: string; startLine: number; removed: string[]; added: string[] };
 }
 
 export interface CreateCliApprovalGateOptions {
@@ -46,21 +49,46 @@ export function readToolApprovalName(request: ToolApprovalRequest): string {
   return toolName || 'unknown_tool';
 }
 
-export function formatToolApprovalCheckpoint(request: ToolApprovalRequest): string {
-  const toolName = readToolApprovalName(request);
-  const view = summarizeToolCall(toolName, request?.arguments);
-  const summary = String(view.summary ?? '').trim();
+function escapeControls(value: string) {
+  return value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => JSON.stringify(ch).slice(1, -1) === ch
+    ? '\\u{' + ch.codePointAt(0)!.toString(16) + '}' : JSON.stringify(ch).slice(1, -1));
+}
 
-  return [
-    '',
-    `Approve tool call: ${toolName}`,
-    ...(summary ? [`  ${summary}`] : []),
-    '',
-  ].join('\n');
+function quoted(value: unknown) {
+  return escapeControls(JSON.stringify(value));
+}
+
+export function formatToolApprovalCheckpoint(request: ToolApprovalRequest): string {
+  const tool = readToolApprovalName(request);
+  const lines = ['', 'Approve tool call: ' + escapeControls(tool)];
+  if (tool === 'shell_cmd') {
+    const args = request.arguments as Record<string, unknown>;
+    const params = args.parameters ?? [];
+    if (typeof args.command !== 'string' || !Array.isArray(params) || params.some(p => typeof p !== 'string')) {
+      throw new Error('Cannot preview command arguments');
+    }
+    const directory = typeof args.directory === 'string' && args.directory.trim() ? args.directory : '.';
+    lines.push('  directory: ' + quoted(path.resolve(request.workspace ?? process.cwd(), directory)),
+      '  argv: ' + quoted([args.command.trim(), ...params]));
+  } else if (tool === 'edit_file' || tool === 'write_file') {
+    const file = request.filePreview;
+    if (!file) throw new Error('Missing file preview');
+    lines.push('  ' + file.operation + ' ' + quoted(file.file) + ' at line ' + file.startLine);
+    for (const [sign, rows] of [['-', file.removed], ['+', file.added]] as const) {
+      if (rows.length > 200) throw new Error('Too many lines to approve. Request a smaller change.');
+      for (const row of rows) lines.push(sign + ' ' + quoted(row));
+    }
+    if (!file.removed.length && !file.added.length) lines.push('  No text changes');
+  } else {
+    lines.push('  ' + escapeControls(summarizeToolCall(tool, request.arguments).summary));
+  }
+  const preview = lines.join('\n') + '\n';
+  if (preview.length > 16000) throw new Error('Too large to approve. Request a smaller change.');
+  return preview;
 }
 
 export function createToolApprovalPromptText(request: ToolApprovalRequest): string {
-  return `Approve ${readToolApprovalName(request)}? [y/N]: `;
+  return `Approve ${escapeControls(readToolApprovalName(request))}? [y/N]: `;
 }
 
 /**
