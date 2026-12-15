@@ -1,6 +1,6 @@
 {
   "name": "@apprun/agent-cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Run local agents in the terminal with workspace instructions, skills, and resumable chats.",
   "engines": {
     "node": ">=22"
