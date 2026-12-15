@@ -33,8 +33,6 @@ jobs:
             exit 1
           fi
 
-      - name: Ensure ripgrep is available for coding tests
-        run: command -v rg || (sudo apt-get update && sudo apt-get install -y ripgrep)
       - run: npm ci
       - run: npm run test:offline
 

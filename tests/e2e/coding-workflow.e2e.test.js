@@ -24,7 +24,7 @@ const results = () => provider.requests.at(-1).messages.filter(m => m.role === '
 const run = (permission = 'auto', ...flags) => promisify(execFile)(process.execPath, [
   cli, '--workspace', root, '--provider', 'openai-compatible', '--model','fixture', '--base-url', provider.baseUrl,
   '--verbose', '--tool-permission', permission, ...flags, 'Implement and test the change.',
-], { cwd:root, timeout:10000, env:{PATH:process.env.PATH,HOME:root,OPENAI_COMPATIBLE_API_KEY:key} });
+], { cwd:root, timeout:10000, env:{PATH:'',HOME:root,OPENAI_COMPATIBLE_API_KEY:key} });
 
 beforeEach(async () => {
   root = await realpath(await createTestRoot());
@@ -62,7 +62,7 @@ it('changes one function after 1,000 lines with streaming disabled', async () =>
   expect(JSON.parse(results()[0]).startLine).toBe(1001);
 });
 
-it('finds and renames two references outside dependencies', async () => {
+it('finds and renames two references outside dependencies with an empty PATH', async () => {
   await mkdir(path.join(root,'node_modules'));
   await put('node_modules/copy.js', 'oldName');
   await put('a.js','export const oldName = 1;');

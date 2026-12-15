@@ -108,8 +108,9 @@ agent-cli --tool-permission ask --verbose "Fix the failing addition test and run
 
 The CLI offers two coding tools in both interactive and one-shot sessions.
 
-- `search_content` uses ripgrep (`rg` on PATH outside the workspace). Install ripgrep for
-  content search and the offline tests. Literal search is the default. Regex, file globs
+- `search_content` uses the ripgrep binary npm installs with `llm-runtime` on macOS,
+  Windows and Linux. Keep npm optional dependencies enabled. No separate ripgrep install
+  is needed. Literal search is the default. Regex, file globs
   (directory filters require Node 22.5+) and up to five lines of context are available.
   It honors workspace ignore files, skips hidden files, links and common output and dependency
   folders, and returns up to 100 rows of 500 characters. Narrow large queries. `search_files`
