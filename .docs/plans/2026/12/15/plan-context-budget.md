@@ -13,6 +13,14 @@ Base 7ff05433b3db67d027be7ebd4d24b8518e074cbf. Requires the linked runtime prepa
 ### 2. Exercise real turns
 
 - [x] Add scripted provider E2E coverage in tests/e2e for both modes, constrained tool follow-ups, intact storage and resume plus preflight overflow. Run focused checks.
-- [ ] Run check/build, full unit and offline E2E suites against the linked runtime. Measure the long fixture's request reduction, including any loss of older context. No live model required.
+- [x] Run check/build, full unit and offline E2E suites against the linked runtime. Measure the long fixture's request reduction, including any loss of older context. No live model required.
 
 AR fixed: added recovery for post-mutation budget overflow and a both-mode resume scenario; rerun result passed (non-low, round 2, reused reviewer). Built with linked runtime a671333. All 14 focused tests passed. The existing executor already saves returned messages before asserting status. Added the budget failure path to core and updated the configuration wiki's allowlist.
+
+Milestone b67a45a passed focused checks and build. Full suites and size measurement follow.
+
+CR passed: no major findings (non-low, round 1, reused reviewer). Typechecks and builds passed. Runtime 356 tests, CLI 192 unit and 30 offline E2E passed. The CLI exercised the linked built runtime in both modes with a loopback provider. No live inference.
+
+A further 50-turn chat through the built CLI alternated streaming and buffered requests. Exactly 100 model requests and 50 real reads, every ID paired and all 200 messages intact on disk. Final view included 46 excerpts and four full results.
+
+On the 50-batch unit fixture (two log results per batch), compaction started at round 8. Final JSON shrank from 617,769 to 93,800 bytes (84.8% reduction), 37 batches retained, 72 excerpts. Across all rounds message bytes fell 71.8%. These are input selection measurements only, not provider token usage.
