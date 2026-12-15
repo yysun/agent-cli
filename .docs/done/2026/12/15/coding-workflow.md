@@ -1,5 +1,7 @@
 # Coding workflow
 
+> The source-copy arrangement is superseded by [link-coding-tools](./link-coding-tools.md).
+
 ## Summary
 The CLI can find references, make a focused edit and report command results. Approval prompts show command arguments or the proposed change. File approvals expire when the target changes.
 

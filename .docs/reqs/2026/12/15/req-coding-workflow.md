@@ -1,5 +1,7 @@
 # Coding Workflow
 
+> The source-copy arrangement is superseded by [link-coding-tools](./req-link-coding-tools.md).
+
 A developer approving a bug fix sees a filename or an elided script. In the built CLI a test exiting 1 and its passing rerun both printed a checkmark. Make each decision and result inspectable.
 
 - [x] Verbose shell diagnostics distinguish success, failure, abort, timeout, truncation and unknown results for both text and JSON without changing model messages or final stdout.

@@ -8,4 +8,5 @@ The developer explicitly chose ../llm-runtime in agent-cli/package.json. Record 
 
 ### 1. One working implementation
 - [x] Change package.json and regenerate package-lock.json. Verify npm ci recreates the link and resolve all three imports from the built sibling before removing the copy. Switch core imports, rebuild bin and update the build and lifecycle docs.
-- [ ] Inspect the output for external imports and run the full offline suite including coding and approval scenarios.
+- [x] Inspect the output for external imports and run the full offline suite including coding and approval scenarios.
+Milestone fea36aa passed a clean offline install, symlink and entry-point checks, and CLI build.

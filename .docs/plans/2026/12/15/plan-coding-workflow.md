@@ -1,5 +1,7 @@
 # Coding Workflow
 
+> The source-copy arrangement is superseded by [link-coding-tools](./plan-link-coding-tools.md).
+
 Git base `4e3405146d1c3723452dadc73ddcab56662b9072`
 
 Use the existing runtime 0.11.0 extraTools seam. A local sibling dependency breaks clean installs and publication is outside scope. Copy the reviewed standalone TS module verbatim to core/vendor for this trial, compare bytes across repos before delivery. No public runtime contract or one-way changes. Remove the copy once a proven runtime version exports these tools. Rollback by reverting this story. Shell still has host authority. A preview cannot predict arbitrary command effects.
