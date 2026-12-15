@@ -19,6 +19,14 @@ VR review round: 1; reviewer: not applicable
 
 All plan tasks complete. AR and CR passed. Node 22.23.4 passed the build, checks, 202 unit tests and 35 offline E2E tests. The two new batch scenarios also passed on Node 24.22.1.
 
+## Live coding benchmark
+
+The follow-up run used local build `58a191f`, llm-runtime 0.12.0 and a ChatGPT subscription via Codex with `gpt-6.3-astra`. All five tasks passed on the first attempt, including all 18 tests and the independent checks. Total task time was 4m 10.4s.
+
+The 112×26 macOS terminal capture showed `✗ 1 command failed · ✓ 2 searches` while reproducing the cart bug. During the API rename, `✓ 4 edits` stayed above the spinner for 8.2 seconds while the model worked. The controlled clock check above verifies immediate replacement.
+
 ## Notes
 
-The test-specific label requires a successful direct Node test invocation with an untruncated report showing positive passes and zero failures. Other commands retain their command status. Verification used local fixtures and the prior recordings. No new live inference ran.
+The CLI printed two plain rows with colored success and failure markers. The replay added the panel, larger type, `LAST BATCH` and `LIVE STATUS` labels, and extra highlighting for verbose logs. The highlights also shortened waits. Use `coding-tests.cast` in `Agent-CLI-summary-evidence.zip` to inspect the original output and timing.
+
+The test-specific label requires a successful direct Node test invocation with an untruncated report showing positive passes and zero failures. Other commands retain their command status.
