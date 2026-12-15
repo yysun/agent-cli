@@ -125,7 +125,7 @@ it.each([false, true])('shows a plan-only wait and slow command without saving f
       expect(result.stderr).toContain('↳ shell_cmd');
       expect(result.stderr).toContain('✓ shell_cmd');
     } else {
-      expect(result.stdout).toContain('1 tool\r\u001b[2KCommand verified.\n');
+      expect(result.stdout).toContain('1 tool\r\u001b[2K\u001b[1A\r\u001b[2KCommand verified.\n');
     }
     expect(result.stdout.split(reply)).toHaveLength(2);
     expect(result.stdout).not.toMatch(/marker|shell_cmd|Verify the fixture/u);
@@ -135,6 +135,48 @@ it.each([false, true])('shows a plan-only wait and slow command without saving f
       const saved = await readFile(path.join(chat, file), 'utf8');
       expect(saved).toContain(reply);
       expect(saved).not.toMatch(/Waiting for model|Running command|Step 2\/2|\\u001b/u);
+    }
+  });
+});
+
+it.each([false, true])('groups completed tools between requests and clears both rows (verbose=%s)', async verbose => {
+  const answer = 'Verified package.';
+  const wait = async result => {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return result;
+  };
+  await withFixture([
+    [readPackage('one'), readPackage('two'), runCheck('2.0.0')],
+    () => wait([plan({ [CHANGE]: 'in_progress', [VERIFY]: 'pending' })]),
+    () => wait([writePackage(), toolCall('test', 'shell_cmd', { command: process.execPath, parameters: ['--test'] })]),
+    () => wait(answer),
+  ], async ({ root, provider, runTTY }) => {
+    await writeFile(path.join(root, 'version.test.js'),
+      "require('node:test')('version', () => require('node:assert/strict').equal(require('./package.json').version, '2.0.0'));");
+    const result = await runTTY('Update and test.', '--new-chat', '--stream-trace', ...(verbose ? ['--verbose'] : []));
+    const first = '\u001b[32m✓ 2 file reads\u001b[0m · \u001b[31m✗ 1 command failed\u001b[0m';
+    const second = '\u001b[32m✓ 1 file write\u001b[0m · \u001b[32m✓ Tests passed\u001b[0m';
+    const clearBoth = '\r\u001b[2K\u001b[1A\r\u001b[2K';
+    expect(provider.requests).toHaveLength(4);
+    expect(result.stdout.split(first)).toHaveLength(3); // Once on completion, then restored after the plan.
+    expect(result.stdout).toContain(second);
+    const before = result.stdout.slice(result.stdout.lastIndexOf(first), result.stdout.indexOf(second));
+    expect(before).toContain('Step 1/2 · 3 tools' + clearBoth);
+    const after = result.stdout.slice(result.stdout.indexOf(second));
+    expect(after).toContain('Step 1/2 · 5 tools' + clearBoth);
+    expect(after).not.toContain(first);
+    expect(after).toMatch(/Verified package\.\n$/u);
+    expect(result.stdout.split(answer)).toHaveLength(2);
+    expect(result.stdout).not.toMatch(/package\.json|version\.test\.js/u);
+    if (verbose) {
+      expect(result.stderr).toMatch(/✗ shell_cmd \d+ms · exit 1/u);
+      expect(result.stderr).toMatch(/✓ shell_cmd \d+ms · exit 0/u);
+    }
+    const chat = path.join(root, '.agent-cli', 'chats', currentChatId(result));
+    for (const file of ['messages.jsonl', 'events.jsonl']) {
+      const saved = await readFile(path.join(chat, file), 'utf8');
+      expect(saved).toContain(answer);
+      expect(saved).not.toMatch(/file reads|command failed|Tests passed|\\u001b/u);
     }
   });
 });

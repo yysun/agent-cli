@@ -8,6 +8,7 @@ source_paths:
   - "cli/src/agent-cli.ts"
   - "cli/src/turn-executor.ts"
   - "cli/src/pending-display.ts"
+  - "cli/src/completed-activity.ts"
   - "core/agent-runtime.ts"
   - "core/context-budget.ts"
   - "core/chat-store.ts"
@@ -44,7 +45,7 @@ If the CLI has no positional message, setup still happens and then the process e
 ## Streaming Behavior
 
 - By default the reply goes to stdout once it is accepted, not token by token (a stray `final_answer` answer streams as it is accepted).
-- Streamed turns on TTY stdout show a temporary [[cli-input-ui|status line]] during model waits and tool activity. Its clock spans the turn. The line yields to input and clears at settlement.
+- Streamed turns on TTY stdout show a temporary [[cli-input-ui|status line]] during model waits and tool activity. Its clock spans the turn. The ordered `model_start` event publishes the preceding tool results as a grouped summary above the spinner. A plan-only round preserves the last group. Neither display row delays the next request. Both yield to prompts and clear at settlement.
 - `--stream-off` suppresses the indicator and prints the final assistant response. Redirected stdout also skips the indicator.
 - Verbose diagnostics and tool traces go to stderr.
 - Empty skill scopes are omitted from verbose startup diagnostics, so the CLI no longer prints `project: none`.

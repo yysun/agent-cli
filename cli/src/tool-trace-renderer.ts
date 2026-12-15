@@ -2,7 +2,7 @@
  * Agent CLI Tool Trace Renderer
  *
  * Purpose:
- * - Summarize verbose tool activity into compact terminal-friendly status rows.
+ * - Interpret tool outcomes for the progress display and format verbose diagnostics.
  *
  * Key features:
  * - Produces bounded summaries for common tool calls and results without dumping full payloads.
@@ -28,6 +28,7 @@ export interface ToolResultView {
   id?: string;
   name: string;
   ok: boolean;
+  testsPassed?: boolean;
   durationMs?: number;
   summary: string;
   preview?: string[];
@@ -347,7 +348,17 @@ function shellRecord(result: unknown): JsonRecord | null {
     timed_out: timeout === 'true', truncated: truncated === 'true', stdout, stderr };
 }
 
-function summarizeShellToolResult(result: unknown, forcedDurationMs?: number): ToolResultView {
+// A successful arbitrary command (or a test run with no passing tests) is
+// insufficient evidence to label the result "Tests passed".
+function verifiedNodeTests(args: unknown, record: JsonRecord | null): boolean {
+  const call = parseJsonRecord(args);
+  return typeof call?.command === 'string' && /(?:^|[\\/])node(?:\.exe)?$/iu.test(call.command)
+    && Array.isArray(call.parameters) && call.parameters[0] === '--test'
+    && typeof record?.stdout === 'string' && !record.truncated
+    && /^[#ℹ] pass [1-9]\d*$/mu.test(record.stdout) && /^[#ℹ] fail 0$/mu.test(record.stdout);
+}
+
+function summarizeShellToolResult(result: unknown, forcedDurationMs?: number, args?: unknown): ToolResultView {
   const record = shellRecord(result);
   const exit = readFirstNumber(record, 'exit_code', 'exitCode');
   const timeout = readFirstBoolean(record, 'timed_out', 'timedOut');
@@ -359,6 +370,7 @@ function summarizeShellToolResult(result: unknown, forcedDurationMs?: number): T
     : record?.status === 'failed' || record?.ok === false ? 'failed' : 'unknown exit status';
   return {
     name: 'shell_cmd', ok, raw: result,
+    testsPassed: ok && verifiedNodeTests(args, record),
     durationMs: forcedDurationMs ?? readFirstNumber(record, 'duration_ms', 'durationMs') ?? undefined,
     summary: status + (record?.truncated === true ? ' · output truncated' : ''),
     preview: previewLines(output ?? (typeof result === 'string' && !record ? result : ''), MAX_PREVIEW_LINES),
@@ -817,7 +829,7 @@ export function summarizeToolResult(
   callArgs?: unknown,
 ): ToolResultView {
   if (toolName === 'shell_cmd') {
-    return summarizeShellToolResult(result, durationMs);
+    return summarizeShellToolResult(result, durationMs, callArgs);
   }
 
   if (toolName === 'load_skill') {

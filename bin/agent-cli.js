@@ -1089,6 +1089,7 @@ async function runChatTurn({
   userMessage,
   stream = true,
   onStreamChunk,
+  onModelStart,
   onModelResponse,
   onToolCall,
   onToolResult,
@@ -1379,6 +1380,9 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
       if (stream) {
         for await (const event of streamComplete(completionOptions)) {
           switch (event.type) {
+            case "model_start":
+              onModelStart?.();
+              break;
             case "text_delta":
               break;
             case "reasoning_delta":
@@ -2220,6 +2224,70 @@ ${formatHumanInputCheckpoint(request, question)}`);
   };
 }
 
+// cli/src/completed-activity.ts
+function category(name) {
+  switch (name) {
+    case "read_file":
+      return "file read";
+    case "write_file":
+      return "file write";
+    case "edit_file":
+      return "edit";
+    case "search_content":
+    case "search_files":
+      return "search";
+    case "list_files":
+      return "listing";
+    case "shell_cmd":
+      return "command";
+    case "load_skill":
+      return "skill load";
+    default:
+      return "tool";
+  }
+}
+function colored(label, ok) {
+  return (ok ? "\x1B[32m\u2713 " : "\x1B[31m\u2717 ") + label + "\x1B[0m";
+}
+var CompletedActivity = class {
+  groups = /* @__PURE__ */ new Map();
+  failed = 0;
+  passed = 0;
+  add(view) {
+    const ok = view.ok && !(typeof view.raw === "string" && view.raw.startsWith("Error:"));
+    const action = ok && view.testsPassed ? "test run" : category(view.name);
+    const key = action + ok;
+    const group = this.groups.get(key) ?? { action, ok, count: 0 };
+    group.count++;
+    this.groups.set(key, group);
+    if (ok) this.passed++;
+    else this.failed++;
+  }
+  format(width) {
+    const parts = [];
+    let length = 0;
+    for (const { action, ok, count: count2 } of this.groups.values()) {
+      const plural = count2 === 1 ? "" : action === "search" ? "es" : "s";
+      let label2 = count2 + " " + action + plural;
+      if (!ok) label2 += " failed";
+      else if (action === "test run") label2 = count2 === 1 ? "Tests passed" : label2 + " passed";
+      else if (action === "command") label2 += " succeeded";
+      length += label2.length + 2 + (parts.length ? 3 : 0);
+      parts.push(colored(label2, ok));
+    }
+    if (length <= width) return parts.join(" \xB7 ");
+    const failures = this.failed + " failed";
+    const successes = this.passed + " done";
+    if (this.failed && this.passed && failures.length + successes.length + 7 <= width) {
+      return colored(successes, true) + " \xB7 " + colored(failures, false);
+    }
+    const label = this.failed ? failures : successes;
+    if (label.length + 2 <= width) return colored(label, !this.failed);
+    const count = String(this.failed || this.passed);
+    return count.length + 2 <= width ? colored(count, !this.failed) : "";
+  }
+};
+
 // cli/src/pending-display.ts
 var frames = "\u280B\u2819\u2839\u2838\u283C\u2834\u2826\u2827\u2807\u280F";
 var erase = "\r\x1B[2K";
@@ -2254,22 +2322,26 @@ function createPendingDisplay(output) {
   let visible;
   let wroteText = false;
   let cursorAtLineStart = true;
-  function clear() {
-    clearInterval(interval);
-    interval = void 0;
+  function eraseFrame() {
     const previous = visible;
     if (previous) {
-      output.write(erase);
+      output.write(previous === "summary" ? erase + "\x1B[1A" + erase : erase);
       visible = void 0;
       cursorAtLineStart = true;
     }
     return previous;
   }
+  function clear() {
+    clearInterval(interval);
+    interval = void 0;
+    return eraseFrame();
+  }
   return {
-    start({ tool, tools, step, verboseCall }) {
+    start({ tool, tools, step, verboseCall, completed }) {
       if (!output.isTTY) return;
       clear();
       const label = activity(tool);
+      let lastWidth = 0;
       const render = () => {
         const ms = performance.now() - started;
         const seconds = Math.floor(ms / 1e3);
@@ -2281,9 +2353,16 @@ function createPendingDisplay(output) {
         if (step && line.length + step.length + 3 <= width) line += " \xB7 " + step;
         const count = ` \xB7 ${tools} tool${tools === 1 ? "" : "s"}`;
         if (tools && line.length + count.length <= width) line += count;
-        if (!visible && (verboseCall || !cursorAtLineStart)) output.write("\n");
-        output.write((visible ? erase : "") + line.slice(0, width));
-        visible = verboseCall ? "verbose-tool" : "status";
+        if (completed && width !== lastWidth) eraseFrame();
+        lastWidth = width;
+        if (!visible) {
+          if (verboseCall || !cursorAtLineStart) output.write("\n");
+          const summary = completed?.format(width);
+          output.write((summary ? summary + "\n" : "") + line.slice(0, width));
+          visible = summary ? "summary" : verboseCall ? "verbose-tool" : "status";
+        } else {
+          output.write(erase + line.slice(0, width));
+        }
       };
       if (!verboseCall) render();
       interval = setInterval(render, 125);
@@ -2549,7 +2628,11 @@ function shellRecord(result) {
     stderr
   };
 }
-function summarizeShellToolResult(result, forcedDurationMs) {
+function verifiedNodeTests(args, record) {
+  const call = parseJsonRecord2(args);
+  return typeof call?.command === "string" && /(?:^|[\\/])node(?:\.exe)?$/iu.test(call.command) && Array.isArray(call.parameters) && call.parameters[0] === "--test" && typeof record?.stdout === "string" && !record.truncated && /^[#ℹ] pass [1-9]\d*$/mu.test(record.stdout) && /^[#ℹ] fail 0$/mu.test(record.stdout);
+}
+function summarizeShellToolResult(result, forcedDurationMs, args) {
   const record = shellRecord(result);
   const exit = readFirstNumber(record, "exit_code", "exitCode");
   const timeout = readFirstBoolean(record, "timed_out", "timedOut");
@@ -2561,6 +2644,7 @@ function summarizeShellToolResult(result, forcedDurationMs) {
     name: "shell_cmd",
     ok,
     raw: result,
+    testsPassed: ok && verifiedNodeTests(args, record),
     durationMs: forcedDurationMs ?? readFirstNumber(record, "duration_ms", "durationMs") ?? void 0,
     summary: status + (record?.truncated === true ? " \xB7 output truncated" : ""),
     preview: previewLines(output ?? (typeof result === "string" && !record ? result : ""), MAX_PREVIEW_LINES)
@@ -2938,7 +3022,7 @@ function summarizeToolCall(toolName, args) {
 }
 function summarizeToolResult(toolName, result, durationMs, callArgs) {
   if (toolName === "shell_cmd") {
-    return summarizeShellToolResult(result, durationMs);
+    return summarizeShellToolResult(result, durationMs, callArgs);
   }
   if (toolName === "load_skill") {
     return summarizeLoadSkillResult(result, durationMs);
@@ -3034,10 +3118,6 @@ ${lines.map(escapeControls).join("\n")}
 function formatToolCallDiagnostic(toolCall, mode = "default") {
   const view = summarizeToolCall(toolCall.name, toolCall.arguments);
   return renderToolCall(view, mode);
-}
-function formatToolResultDiagnostic(toolResult, mode = "default") {
-  const view = summarizeToolResult(toolResult.name, toolResult.result, toolResult.durationMs, toolResult.arguments);
-  return renderToolResult(view, mode);
 }
 function formatTokenUsage(usage) {
   if (!usage || typeof usage !== "object") {
@@ -3371,6 +3451,9 @@ function createTurnExecutor(options) {
       }
       pendingTextTraceEvents.length = 0;
     }
+    const trackActivity = !options.streamOff && options.io.stdout.isTTY;
+    let batch;
+    let completed;
     let toolResults = 0;
     function showProgress(tool) {
       if (options.streamOff) return;
@@ -3379,6 +3462,7 @@ function createTurnExecutor(options) {
       pendingDisplay.start({
         tool,
         tools: toolResults,
+        completed,
         step: current >= 0 ? `Step ${current + 1}/${steps.length}` : void 0,
         verboseCall: options.verbose && stderr.isTTY && tool !== void 0
       });
@@ -3510,6 +3594,12 @@ function createTurnExecutor(options) {
             lastStreamType = "text";
           }
         },
+        onModelStart: () => {
+          if (!batch) return;
+          completed = batch;
+          batch = void 0;
+          showProgress();
+        },
         onModelResponse: (response) => {
           if (streamTraceEnabled) {
             annotatePendingTextTraceEvents(response);
@@ -3555,10 +3645,15 @@ function createTurnExecutor(options) {
               createdAt: (/* @__PURE__ */ new Date()).toISOString()
             });
           }
-          if (!humanInputToolCall) showProgress(toolCall.name);
+          if (!humanInputToolCall) {
+            completed = void 0;
+            showProgress(toolCall.name);
+          }
           lastStreamType = "tool_call";
         },
         onToolResult: (toolResult) => {
+          if (!trackActivity && !options.verbose) return;
+          const view = summarizeToolResult(toolResult.name, toolResult.result, toolResult.durationMs, toolResult.arguments);
           if (options.verbose) {
             const hadToolRow = pendingDisplay.clear() === "verbose-tool";
             const displayKey = toolDisplayKey(toolResult);
@@ -3566,10 +3661,13 @@ function createTurnExecutor(options) {
               displayedVerboseToolCallIds.add(displayKey);
               verboseDisplay.writeDiagnostic(formatToolCallDiagnostic(toolResult), "tool_call");
             }
-            const diagnostic = formatToolResultDiagnostic(toolResult);
+            const diagnostic = renderToolResult(view, "default");
             verboseDisplay.writeDiagnostic(hadToolRow ? diagnostic.replace(/^\n/u, "") : diagnostic, "tool_result");
           }
-          if (!isHumanInputToolName(toolResult.name)) toolResults++;
+          if (trackActivity && !isHumanInputToolName(toolResult.name)) {
+            toolResults++;
+            (batch ??= new CompletedActivity()).add(view);
+          }
           showProgress();
           lastStreamType = "tool_result";
         },

@@ -7,6 +7,7 @@ source_paths:
   - "cli/src/turn-executor.ts"
   - "cli/src/human-input-ui.ts"
   - "cli/src/pending-display.ts"
+  - "cli/src/completed-activity.ts"
   - "core/agent-runtime.ts"
   - "tests/unit/agent-cli.test.js"
   - "tests/unit/agent-runtime.test.js"
@@ -23,9 +24,11 @@ This feature fixes two pieces of local terminal friction: silent waits during st
 
 ## Pending Display
 
-`cli/src/pending-display.ts` draws one temporary row on streamed TTY stdout. The spinner follows a local clock. Elapsed time starts with the turn and continues through prompts and changes in activity. Model waits and tool calls use fixed labels. The row includes the working step position when available and a count of tool results, including errors and excluding plan updates and human input. It drops detail on narrow terminals.
+`cli/src/pending-display.ts` draws a live status row on streamed TTY stdout. The spinner uses a local clock that includes time spent answering prompts. The row shows a fixed activity label, the working step when available and the cumulative number of tool results. Failed results count. Plan updates and human input do not.
 
-The executor clears the row for plans, diagnostics, prompts and assistant text. It resumes on continued work. For verbose calls the row opens only if the call lasts past the first animation tick, preserving adjacent call and result lines for fast tools. Piped stdout and stream-off runs receive no frames. Nothing from the row is added to messages or traces.
+During the next model wait, `cli/src/completed-activity.ts` groups the last batch by action and outcome. A temporary row above the spinner uses green checks and red crosses. Counts refer to operations, so repeated reads of the same file count separately. Narrow terminals prioritize failures. The summary contains no paths, command arguments or raw output. Plan-only updates preserve it. The next tool batch replaces it.
+
+Only the live row animates. The executor yields both rows to plans, diagnostics, prompts and assistant text. A slow verbose call gets a fresh row after one tick, keeping fast call and result pairs together. No minimum display time delays execution. Piped and stream-off runs skip both rows. Neither row enters messages or traces.
 
 ## Human Input Tools
 

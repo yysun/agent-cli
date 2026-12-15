@@ -38,13 +38,15 @@ import {
   isHumanInputToolName,
   parseHumanInputRequest,
 } from './human-input-ui.js';
+import { CompletedActivity } from './completed-activity.js';
 import { createPendingDisplay } from './pending-display.js';
 import { createCliApprovalGate } from './tool-approval-ui.js';
 import {
   escapeControls,
   formatModelResponseDiagnostic,
   formatToolCallDiagnostic,
-  formatToolResultDiagnostic,
+  renderToolResult,
+  summarizeToolResult,
 } from './tool-trace-renderer.js';
 import type { CliIo } from './terminal-io.js';
 import { createVerboseDisplay } from './verbose-display.js';
@@ -267,6 +269,9 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
       pendingTextTraceEvents.length = 0;
     }
 
+    const trackActivity = !options.streamOff && options.io.stdout.isTTY;
+    let batch: CompletedActivity | undefined;
+    let completed: CompletedActivity | undefined;
     let toolResults = 0;
     function showProgress(tool?: string): void {
       if (options.streamOff) return;
@@ -275,6 +280,7 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
       pendingDisplay.start({
         tool,
         tools: toolResults,
+        completed,
         step: current >= 0 ? `Step ${current + 1}/${steps.length}` : undefined,
         verboseCall: options.verbose && stderr.isTTY && tool !== undefined,
       });
@@ -434,6 +440,14 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
               lastStreamType = 'text';
             }
           },
+        onModelStart: () => {
+          // Tool starts may race the previous result. Publish only at the
+          // ordered stream boundary, and keep the last batch through plan updates.
+          if (!batch) return;
+          completed = batch;
+          batch = undefined;
+          showProgress();
+        },
         onModelResponse: (response: { stopKind?: unknown; providerStopReason?: unknown; usage?: unknown }) => {
             if (streamTraceEnabled) {
               annotatePendingTextTraceEvents(response);
@@ -485,10 +499,15 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
               });
             }
 
-            if (!humanInputToolCall) showProgress(toolCall.name);
+            if (!humanInputToolCall) {
+              completed = undefined;
+              showProgress(toolCall.name);
+            }
             lastStreamType = 'tool_call';
           },
         onToolResult: (toolResult) => {
+            if (!trackActivity && !options.verbose) return;
+            const view = summarizeToolResult(toolResult.name, toolResult.result, toolResult.durationMs, toolResult.arguments);
             if (options.verbose) {
               const hadToolRow = pendingDisplay.clear() === 'verbose-tool';
               const displayKey = toolDisplayKey(toolResult);
@@ -496,11 +515,14 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
                 displayedVerboseToolCallIds.add(displayKey);
                 verboseDisplay.writeDiagnostic(formatToolCallDiagnostic(toolResult), 'tool_call');
               }
-              const diagnostic = formatToolResultDiagnostic(toolResult);
+              const diagnostic = renderToolResult(view, 'default');
               // A slow verbose call already moved to the result line.
               verboseDisplay.writeDiagnostic(hadToolRow ? diagnostic.replace(/^\n/u, '') : diagnostic, 'tool_result');
             }
-            if (!isHumanInputToolName(toolResult.name)) toolResults++;
+            if (trackActivity && !isHumanInputToolName(toolResult.name)) {
+              toolResults++;
+              (batch ??= new CompletedActivity()).add(view);
+            }
             showProgress();
             lastStreamType = 'tool_result';
           },

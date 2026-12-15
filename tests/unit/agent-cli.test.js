@@ -772,6 +772,47 @@ describe('agent-cli entrypoint', () => {
     expect(io.getStderr()).toContain('\u001b[90m\n  ✓ load_skill 7ms · Loaded\n\u001b[0m');
   });
 
+  it('publishes only completed batches and yields immediately to new work and the answer', async () => {
+    const rootPath = await createTestRoot();
+    rootsToClean.push(rootPath);
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    const io = createIoCapture({ stdoutIsTTY: true });
+    const clearBoth = '\r\u001b[2K\u001b[1A\r\u001b[2K';
+    const runChatTurn = async ({ onModelStart, onToolCall, onToolResult, onStreamChunk }) => {
+      const start = performance.now();
+      const read = { name: 'read_file', result: { content: 'private' } };
+      onModelStart();
+      onToolCall({ ...read, id: 'one' });
+      onToolCall({ ...read, id: 'two' });
+      onToolResult({ ...read, id: 'one' });
+      onToolResult({ ...read, id: 'two' });
+      expect(io.getStdout()).not.toContain('✓');
+      onModelStart();
+      expect(io.getStdout()).toContain('✓ 2 file reads');
+      expect(vi.getTimerCount()).toBe(1);
+      const edit = { id: 'three', name: 'edit_file', result: { ok: true } };
+      onToolCall(edit);
+      expect(io.getStdout()).toContain(clearBoth + '⠋ Editing file');
+      onToolResult(edit);
+      onModelStart();
+      expect(io.getStdout().slice(io.getStdout().lastIndexOf(clearBoth))).not.toContain('file reads');
+      expect(io.getStdout()).toContain('✓ 1 edit\u001b[0m\n⠋ Waiting for model · 0s · 3 tools');
+      await onStreamChunk({ content: 'done' });
+      expect(io.getStdout().endsWith(clearBoth + 'done')).toBe(true);
+      expect(performance.now()).toBe(start);
+      expect(vi.getTimerCount()).toBe(0);
+      return { messages: [], assistantText: 'done' };
+    };
+    const { main } = await loadCliModule(rootPath, { runtimeClient: { runChatTurn } });
+    vi.useFakeTimers();
+    try {
+      await main(['hello'], io);
+      expect(io.getStdout()).not.toContain('private');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['cancelled', 'failed'])('pauses during approval and stops the timer when %s', async (status) => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
@@ -783,10 +824,13 @@ describe('agent-cli entrypoint', () => {
       vi.advanceTimersByTime(2000);
       return 'n';
     });
-    const runChatTurn = async ({ approvalGate }) => {
+    const runChatTurn = async ({ approvalGate, onToolResult, onModelStart }) => {
+      onToolResult({ id: 'read', name: 'read_file', result: { content: 'private' } });
+      onModelStart();
       const decision = await approvalGate.requestApproval({ toolName: 'load_skill', arguments: {} });
+      expect(io.getStdout()).toContain('1 tool\r\u001b[2K\u001b[1A\r\u001b[2K\nApprove tool call');
       expect(decision.decision).toBe('cancel');
-      expect(io.getStdout()).toMatch(/Waiting for model · 2s$/u);
+      expect(io.getStdout()).toMatch(/✓ 1 file read\u001b\[0m\n. Waiting for model · 2s · 1 tool$/u);
       if (status === 'failed') throw new Error('turn failed');
       return { status, messages: [], assistantText: '', cancellation: { kind: 'tool_approval', message: 'denied' } };
     };
@@ -797,7 +841,7 @@ describe('agent-cli entrypoint', () => {
       if (status === 'failed') await expect(turn).rejects.toThrow('turn failed');
       else await expect(turn).resolves.toMatchObject({ status });
       expect(inputPrompt.question).toHaveBeenCalledOnce();
-      expect(io.getStdout()).toMatch(/Waiting for model · 2s\r\u001b\[2K$/u);
+      expect(io.getStdout()).toMatch(/Waiting for model · 2s · 1 tool\r\u001b\[2K\u001b\[1A\r\u001b\[2K$/u);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

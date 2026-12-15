@@ -151,6 +151,8 @@ type RunChatTurnParams = {
     errors?: unknown[];
     warnings?: unknown[];
   }) => void;
+  /** Ordered after the preceding batch of streamed tool results. */
+  onModelStart?: () => void;
   onModelResponse?: (response: {
     type?: string;
     stopKind?: string;
@@ -727,6 +729,7 @@ export async function runChatTurn({
   userMessage,
   stream = true,
   onStreamChunk,
+  onModelStart,
   onModelResponse,
   onToolCall,
   onToolResult,
@@ -1056,6 +1059,9 @@ export async function runChatTurn({
       if (stream) {
         for await (const event of streamComplete(completionOptions)) {
           switch (event.type) {
+            case 'model_start':
+              onModelStart?.();
+              break;
             case 'text_delta':
               break;
             case 'reasoning_delta':

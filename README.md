@@ -80,13 +80,26 @@ Interactive commands:
 - `/use <chatId>`: switch chats
 - `/exit` or `/quit`: leave interactive mode
 
-During a streamed turn, the terminal shows a temporary status line such as
-`⠹ Running command · 12s · Step 2/3 · 4 tools`. The timer covers the whole
-turn, including time spent answering prompts. The step comes from the current
-plan. The count includes tool results, even failed ones, and excludes plan
-updates and input prompts. The spinner runs locally during model waits and
-tool calls. It pauses for input and clears before the reply. Piping stdout
-or using `--stream-off` disables the indicator.
+During a streamed turn, the CLI shows the latest batch of completed work
+above the live status line while it waits for the model.
+
+```text
+✓ 3 file reads · ✓ 1 edit · ✗ 1 command failed
+⠹ Waiting for model · 12s · Step 2/3 · 5 tools
+```
+
+Green checks and red crosses count operations. Two reads of one file count
+as two reads. The summary stays through plan updates and gives way immediately
+when new tools start or the answer arrives. A direct `node --test` run gets
+“Tests passed” when it exits successfully with a visible, untruncated report
+showing passing tests and zero failures. Other successful commands get a
+generic success label. Use `--verbose` for individual results.
+
+The spinner runs locally during model waits and tool calls. The clock covers
+the whole turn, including time spent answering prompts. Step numbers come
+from the current plan. The cumulative tool count includes failed results
+and excludes plan updates and input prompts. Both rows yield to prompts.
+Piping stdout or using `--stream-off` disables the display.
 
 For multi-step work, the CLI writes a live checklist to stderr. Each `update_plan`
 call supplies the current steps, their statuses, and an optional explanation.

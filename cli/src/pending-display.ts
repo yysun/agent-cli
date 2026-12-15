@@ -1,8 +1,9 @@
 /**
- * One transient stdout row per streamed TTY turn. Keep the clock across pauses,
+ * Own the live row and optional completed batch above it. Keep the clock across pauses,
  * but never redraw while another writer owns the line. Only fixed labels and
  * counts belong here, since tool arguments and plan text are untrusted.
  */
+import type { CompletedActivity } from './completed-activity.js';
 import type { WritableSink } from './terminal-io.js';
 
 const frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
@@ -29,32 +30,38 @@ interface Progress {
   tools: number;
   step?: string;
   verboseCall?: boolean;
+  completed?: CompletedActivity;
 }
 
 export function createPendingDisplay(output: WritableSink) {
   const started = performance.now();
   let interval: NodeJS.Timeout | undefined;
-  let visible: 'status' | 'verbose-tool' | undefined;
+  let visible: 'status' | 'verbose-tool' | 'summary' | undefined;
   let wroteText = false;
   let cursorAtLineStart = true;
 
-  function clear() {
-    clearInterval(interval);
-    interval = undefined;
+  function eraseFrame() {
     const previous = visible;
     if (previous) {
-      output.write(erase);
+      output.write(previous === 'summary' ? erase + '\u001b[1A' + erase : erase);
       visible = undefined;
       cursorAtLineStart = true;
     }
     return previous;
   }
 
+  function clear() {
+    clearInterval(interval);
+    interval = undefined;
+    return eraseFrame();
+  }
+
   return {
-    start({ tool, tools, step, verboseCall }: Progress): void {
+    start({ tool, tools, step, verboseCall, completed }: Progress): void {
       if (!output.isTTY) return;
       clear();
       const label = activity(tool);
+      let lastWidth = 0;
       const render = () => {
         const ms = performance.now() - started;
         const seconds = Math.floor(ms / 1000);
@@ -68,9 +75,17 @@ export function createPendingDisplay(output: WritableSink) {
         const count = ` · ${tools} tool${tools === 1 ? '' : 's'}`;
         if (tools && line.length + count.length <= width) line += count;
 
-        if (!visible && (verboseCall || !cursorAtLineStart)) output.write('\n');
-        output.write((visible ? erase : '') + line.slice(0, width));
-        visible = verboseCall ? 'verbose-tool' : 'status';
+        // Only the spinner row changes on a tick. Refit both rows on resize.
+        if (completed && width !== lastWidth) eraseFrame();
+        lastWidth = width;
+        if (!visible) {
+          if (verboseCall || !cursorAtLineStart) output.write('\n');
+          const summary = completed?.format(width);
+          output.write((summary ? summary + '\n' : '') + line.slice(0, width));
+          visible = summary ? 'summary' : verboseCall ? 'verbose-tool' : 'status';
+        } else {
+          output.write(erase + line.slice(0, width));
+        }
       };
 
       // Verbose calls leave the cursor after the arguments. Only open a new
