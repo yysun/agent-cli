@@ -16,7 +16,7 @@
 import path from 'node:path';
 import type { LLMRuntimeToolApprovalResponse } from 'llm-runtime';
 import { isHumanInputToolName } from './human-input-ui.js';
-import { summarizeToolCall } from './tool-trace-renderer.js';
+import { escapeControls, summarizeToolCall } from './tool-trace-renderer.js';
 
 export interface ToolApprovalPrompt {
   question(query: string): Promise<string>;
@@ -47,11 +47,6 @@ const DENY_TOKENS = new Set(['n', 'no', 'd', 'deny', '']);
 export function readToolApprovalName(request: ToolApprovalRequest): string {
   const toolName = String(request?.toolName ?? '').trim();
   return toolName || 'unknown_tool';
-}
-
-function escapeControls(value: string) {
-  return value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => JSON.stringify(ch).slice(1, -1) === ch
-    ? '\\u{' + ch.codePointAt(0)!.toString(16) + '}' : JSON.stringify(ch).slice(1, -1));
 }
 
 function quoted(value: unknown) {

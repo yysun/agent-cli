@@ -883,9 +883,14 @@ export function summarizeToolResult(
   return summarizeGenericToolResult(result, toolName, durationMs);
 }
 
+export function escapeControls(value: string) {
+  return value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => JSON.stringify(ch).slice(1, -1) === ch
+    ? '\\u{' + ch.codePointAt(0)!.toString(16) + '}' : JSON.stringify(ch).slice(1, -1));
+}
+
 export function renderToolCall(view: ToolCallView, mode: TraceMode): string {
   if (mode === 'debug') {
-    return `\n[tool.call] ${view.name}${formatRawCallPayload(view.name, view.args)}`;
+    return `\n[tool.call] ${escapeControls(view.name)}${formatRawCallPayload(view.name, view.args)}`;
   }
 
   const lines = [`  ↳ ${view.name}${view.summary ? ` ${view.summary}` : ''}`];
@@ -893,12 +898,12 @@ export function renderToolCall(view: ToolCallView, mode: TraceMode): string {
     lines.push(`    args: ${compactJsonPreview(view.args, MAX_VERBOSE_JSON_WIDTH)}`);
   }
 
-  return `\n${lines.join('\n')}`;
+  return `\n${lines.map(escapeControls).join('\n')}`;
 }
 
 export function renderToolResult(view: ToolResultView, mode: TraceMode): string {
   if (mode === 'debug') {
-    return `\n[tool.result] ${view.name}${formatRawResultPayload(view.raw)}\n`;
+    return `\n[tool.result] ${escapeControls(view.name)}${formatRawResultPayload(view.raw)}\n`;
   }
 
   const statusIcon = view.ok ? '✓' : '✗';
@@ -916,7 +921,7 @@ export function renderToolResult(view: ToolResultView, mode: TraceMode): string 
     lines.push(`    raw: ${compactJsonPreview(view.raw, MAX_VERBOSE_JSON_WIDTH)}`);
   }
 
-  return `\n${lines.join('\n')}\n`;
+  return `\n${lines.map(escapeControls).join('\n')}\n`;
 }
 
 export function formatToolCallDiagnostic(

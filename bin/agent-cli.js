@@ -3053,22 +3053,25 @@ function summarizeToolResult(toolName, result, durationMs, callArgs) {
   }
   return summarizeGenericToolResult(result, toolName, durationMs);
 }
+function escapeControls(value) {
+  return value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => JSON.stringify(ch).slice(1, -1) === ch ? "\\u{" + ch.codePointAt(0).toString(16) + "}" : JSON.stringify(ch).slice(1, -1));
+}
 function renderToolCall(view, mode) {
   if (mode === "debug") {
     return `
-[tool.call] ${view.name}${formatRawCallPayload(view.name, view.args)}`;
+[tool.call] ${escapeControls(view.name)}${formatRawCallPayload(view.name, view.args)}`;
   }
   const lines = [`  \u21B3 ${view.name}${view.summary ? ` ${view.summary}` : ""}`];
   if (mode === "verbose" && typeof view.args !== "undefined") {
     lines.push(`    args: ${compactJsonPreview(view.args, MAX_VERBOSE_JSON_WIDTH)}`);
   }
   return `
-${lines.join("\n")}`;
+${lines.map(escapeControls).join("\n")}`;
 }
 function renderToolResult(view, mode) {
   if (mode === "debug") {
     return `
-[tool.result] ${view.name}${formatRawResultPayload(view.raw)}
+[tool.result] ${escapeControls(view.name)}${formatRawResultPayload(view.raw)}
 `;
   }
   const statusIcon = view.ok ? "\u2713" : "\u2717";
@@ -3085,7 +3088,7 @@ function renderToolResult(view, mode) {
     lines.push(`    raw: ${compactJsonPreview(view.raw, MAX_VERBOSE_JSON_WIDTH)}`);
   }
   return `
-${lines.join("\n")}
+${lines.map(escapeControls).join("\n")}
 `;
 }
 function formatToolCallDiagnostic(toolCall, mode = "default") {
@@ -3135,9 +3138,6 @@ var DENY_TOKENS = /* @__PURE__ */ new Set(["n", "no", "d", "deny", ""]);
 function readToolApprovalName(request) {
   const toolName = String(request?.toolName ?? "").trim();
   return toolName || "unknown_tool";
-}
-function escapeControls(value) {
-  return value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => JSON.stringify(ch).slice(1, -1) === ch ? "\\u{" + ch.codePointAt(0).toString(16) + "}" : JSON.stringify(ch).slice(1, -1));
 }
 function quoted(value) {
   return escapeControls(JSON.stringify(value));
@@ -3674,6 +3674,10 @@ function createTurnExecutor(options) {
       }
       if (turnResult.status === "cancelled") {
         pendingDisplay.clear();
+        const cancellation = turnResult.cancellation;
+        if (cancellation?.kind === "tool_approval" && cancellation.message) {
+          stderr.write(escapeControls(cancellation.message) + "\n");
+        }
       } else if (options.streamOff) {
         pendingDisplay.clear();
         verboseDisplay.beforeAssistantText(lastStreamType);

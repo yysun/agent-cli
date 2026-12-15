@@ -41,6 +41,7 @@ import {
 import { createPendingDisplay } from './pending-display.js';
 import { createCliApprovalGate } from './tool-approval-ui.js';
 import {
+  escapeControls,
   formatModelResponseDiagnostic,
   formatToolCallDiagnostic,
   formatToolResultDiagnostic,
@@ -552,6 +553,10 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
 
       if (turnResult.status === 'cancelled') {
         pendingDisplay.clear();
+        const cancellation = turnResult.cancellation;
+        if (cancellation?.kind === 'tool_approval' && cancellation.message) {
+          stderr.write(escapeControls(cancellation.message) + '\n');
+        }
       } else if (options.streamOff) {
         pendingDisplay.clear();
         verboseDisplay.beforeAssistantText(lastStreamType);

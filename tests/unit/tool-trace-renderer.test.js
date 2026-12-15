@@ -192,3 +192,19 @@ it('does not report a stale write as bytes written', () => {
   expect(row).toContain('✗ write_file');
   expect(row).not.toContain('bytes written');
 });
+
+it('escapes terminal controls in command output and search paths', () => {
+  const untrusted = '\x1b[2Jhidden\u202e';
+  const json = {exit_code:1,stderr:untrusted};
+  const text = 'status: failed\nexit_code: 1\naborted: false\ntimed_out: false\ntruncated: false\nstdout:\n\nstderr:\n' + untrusted;
+  for (const display of [
+    formatToolResultDiagnostic({name:'shell_cmd',result:json}),
+    formatToolResultDiagnostic({name:'shell_cmd',result:text}),
+    formatToolResultDiagnostic({name:'search_content',result:{matches:[{path:untrusted,line:1}]}}),
+    formatToolCallDiagnostic({name:'edit_file',arguments:JSON.stringify({filePath:untrusted})}),
+  ]) {
+    expect(display).toContain('hidden');
+    expect(display).not.toMatch(/[\x1b\u202e]/);
+  }
+  expect(json.stderr).toBe(untrusted);
+});

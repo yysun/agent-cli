@@ -43,7 +43,8 @@ it('reports a failing test followed by success without changing stdout', async (
   await put('add.test.cjs',check);
   rounds = [[test('before')],[find('a-b')],[edit('add.cjs','a-b','a+b')],[test('after')]];
   const {stdout, stderr} = await run();
-  expect(stdout).toBe('Finished\n');
+  // Verbose mode already separates diagnostics and the answer with a blank line.
+  expect(stdout).toBe('\nFinished\n');
   expect(stderr).toMatch(/✗ shell_cmd .*exit 1[\s\S]*✓ shell_cmd .*exit 0/);
   expect(stderr).toContain('1 match');
   expect(await get('add.cjs')).toContain('a+b');
@@ -98,7 +99,12 @@ it('allows read-only search, blocks editing and cancels noninteractive ask', asy
   await run('read');
   expect(results()[0]).toContain('notes');
   expect(results()[1]).toContain('permission');
-  await expect(run('ask')).rejects.toThrow();
+  const count = provider.requests.length;
+  rounds[count] = [edit('notes','unchanged','new')];
+  const cancelled = await run('ask');
+  expect(cancelled.stdout).toBe('');
+  expect(cancelled.stderr).toContain('interactive approval is unavailable');
+  expect(provider.requests.length).toBe(count + 1);
   expect(await get('notes')).toBe('unchanged');
 });
 
