@@ -1,5 +1,7 @@
 # Terminal turn progress
 
+> The single-row limit is superseded by [completed activity summary](../../../../reqs/2026/12/15/req-completed-activity-summary.md).
+
 Base `b9f4cca651c7107c5a105960e2e9f81f210ecd7a`, clean checkout. One reversible CLI display change. No one-way changes.
 
 ## Approach

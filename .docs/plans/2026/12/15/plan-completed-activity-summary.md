@@ -18,8 +18,8 @@ Extend the existing display to own both temporary rows. Update the spinner indep
 
 ### 2. Verify the terminal and execution behavior
 
-- [ ] Run npm run check and the full unit suite.
-- [ ] Execute test-completed-activity-summary.md with the offline E2E suite and a local pseudo-terminal. Compare scripted request counts and inspect the settled terminal. No live model needed.
+- [x] Run npm run check and the full unit suite.
+- [x] Execute test-completed-activity-summary.md with the offline E2E suite and a local pseudo-terminal. Compare scripted request counts and inspect the settled terminal. No live model needed.
 
 ## Review
 
@@ -30,3 +30,15 @@ AR risk: low — this reversible CLI display change consumes existing ordered ev
 AR review round: 1; reviewer: not applicable
 
 The prior recording showed starts interleaved with earlier results, so counting from a tool start until the next start would lose data. The existing event stream gives an explicit boundary, and the current display already owns the timer, prompts and erasures. Avoid a new scheduler or persistent history.
+
+Milestone `b531226` built and passed 114 focused unit tests, including the mock-clock check.
+
+CR passed: no major findings
+
+CR risk: low — the complete change since `8bec28e` adds ephemeral counts and TTY rendering. Providers, execution, flags, permissions, dependencies and saved data formats are unchanged.
+
+CR review round: 1; reviewer: not applicable
+
+Checked the ordered stream boundary, result interpretation, narrow widths, timer lifetime, diagnostics, existing output guarantees, generated bundle and living docs. The single-row history now points to this story.
+
+TT passed on Node 22.23.4 with npm run check and 202 unit tests. There is no separate integration suite. ET passed with 35 offline E2E tests and real pseudo-terminal runs in both modes. Both new batch scenarios also passed on Node 24.22.1.

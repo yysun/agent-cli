@@ -1,5 +1,7 @@
 # Terminal turn progress
 
+> The single-row limit is superseded by [completed activity summary](req-completed-activity-summary.md).
+
 A developer waiting on a coding turn sees dots or a blank line after a plan update. In five ChatGPT runs the turns took 39–54 seconds apiece and each final answer arrived in one chunk. The terminal should tell the developer what is happening and how long the turn has taken, even with a buffered provider.
 
 ## Acceptance
