@@ -1,5 +1,7 @@
 # Coding Workflow
 
+> The system ripgrep prerequisite is superseded by [bundle-ripgrep](./plan-bundle-ripgrep.md).
+
 > The source-copy arrangement is superseded by [link-coding-tools](./plan-link-coding-tools.md).
 
 Git base `4e3405146d1c3723452dadc73ddcab56662b9072`

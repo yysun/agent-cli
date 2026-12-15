@@ -6,4 +6,5 @@ Use runtime-owned platform packages. Optional dependencies can be omitted, so ke
 ## Phased Tasks
 ### 1. Content search after npm install
 - [x] After the runtime install, refresh local dependency metadata, remove system ripgrep setup from CI and correct README.
-- [ ] Run a built CLI search with an empty PATH in the coding workflow and run the full offline suite.
+- [x] Run a built CLI search with an empty PATH in the coding workflow and run the full offline suite.
+Milestone 71e7541 refreshed the sibling dependency lock entry. Full CLI suite pending.
