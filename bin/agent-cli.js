@@ -3589,6 +3589,7 @@ function usageText() {
     "  --provider <name>                 --model <name>",
     "  --provider chatgpt                Use ChatGPT sign-in from codex login",
     "  --provider claude-code            Use claude auth login --claudeai (anthropic uses an API key)",
+    "  chatgpt and claude-code           Omit --temperature and --max-tokens",
     "  --base-url <url>                  API root for openai-compatible or ollama",
     "  --temperature <number>            --max-tokens <number>",
     "  --tool-permission <auto|ask|read> --reasoning-effort <level>",
