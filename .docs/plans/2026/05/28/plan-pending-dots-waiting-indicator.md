@@ -1,5 +1,7 @@
 # Plan: Pending Dots Waiting Indicator
 
+> The three-dot display is superseded by [terminal turn progress](../../../../reqs/2026/12/15/req-terminal-turn-progress.md).
+
 ## Architecture
 
 Keep the implementation at the CLI turn boundary. `pending-display` should remain a small terminal animation primitive; `turn-executor` owns the product decision about when the assistant is pending. The rule is state-based: streamed turns start waiting, assistant text and prompts clear the frame, and continuation diagnostics resume the frame after they write.

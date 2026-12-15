@@ -16,8 +16,8 @@ Keep a monotonic clock per turn in the existing pending display. Draw one width-
 
 ### 2. Verify the terminal contract
 
-- [ ] Run npm run check and the full unit suite.
-- [ ] Execute test-terminal-turn-progress.md, including a real terminal check and the offline E2E suite. Use synthetic loopback responses only. No live model needed.
+- [x] Run npm run check and the full unit suite.
+- [x] Execute test-terminal-turn-progress.md, including a real terminal check and the offline E2E suite. Use synthetic loopback responses only. No live model needed.
 
 ## Review
 
@@ -28,3 +28,15 @@ AR risk: low — isolated, reversible TTY rendering through existing callbacks. 
 AR review round: 1; reviewer: not applicable
 
 The existing display can own the timer and erase controls. The executor already receives tool calls, results and plan snapshots. A delayed row protects fast verbose pairs and a pseudo-terminal run checks shared stdout and stderr.
+
+Milestone `24a02c1` built successfully. The 67 focused unit tests and staged whitespace check passed.
+
+The initial 198 unit and 32 offline E2E tests passed. The macOS pseudo-terminal then showed that a 1.1 s verbose command lost its activity line. A timer trace showed a queued assistant event cleared the timer in the same millisecond as the tool start, even though it printed nothing. Milestone `14dc81a` clears only for visible diagnostics. The focused regression failed before the change and passed after it. Extended built CLI coverage to verbose mode.
+
+CR fixed: kept verbose tool activity across silent model events; rerun result passed
+
+CR risk: low — changes remain in transient CLI display code. The review covered the full diff from the story base, the bundled entry point, output ordering, cleanup, documentation and regression coverage.
+
+CR review round: 2; reviewer: not applicable
+
+After the fix, npm run check and all 198 unit tests passed. No separate integration suite is defined. All 33 offline E2E tests and the real macOS pseudo-terminal check passed. The scripted provider used loopback access because the sandbox blocked local binding. No live provider calls.

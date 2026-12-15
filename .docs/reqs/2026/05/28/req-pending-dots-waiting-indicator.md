@@ -1,5 +1,7 @@
 # Requirement: Pending Dots Waiting Indicator
 
+> The three-dot display is superseded by [terminal turn progress](../../12/15/req-terminal-turn-progress.md).
+
 ## Problem
 
 The CLI three-dot display is supposed to answer a simple user question: is the assistant still working on a response? Today the answer is inconsistent. Non-verbose mode keeps the dots around hidden model and tool activity, while verbose mode clears them for diagnostics and leaves the terminal looking idle even though the turn is still waiting for assistant text.

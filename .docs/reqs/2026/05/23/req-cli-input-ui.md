@@ -1,5 +1,7 @@
 # Requirement: CLI Pending And Ask-User Input UI
 
+> The three-dot display is superseded by [terminal turn progress](../../12/15/req-terminal-turn-progress.md).
+
 ## Problem
 
 Agent CLI currently streams assistant text directly, but silent waits during model/runtime work make the CLI feel stalled. It also has no terminal-native handling for `ask_user_input` style tool calls, so a model that asks for structured user input cannot complete the loop cleanly from the local CLI.

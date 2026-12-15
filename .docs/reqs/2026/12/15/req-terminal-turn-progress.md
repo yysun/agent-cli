@@ -4,10 +4,10 @@ A developer waiting on a coding turn sees dots or a blank line after a plan upda
 
 ## Acceptance
 
-- [ ] A streamed turn on a terminal shows a moving, single-line activity indicator and elapsed turn time that advances during silence and survives changes of activity. It fits narrow terminals.
-- [ ] Both normal and verbose runs distinguish model waits from long tool activity. Show the current step when supplied and progress through tool results, including when a plan update is the only action. Keep arguments and model-provided labels out of the indicator.
-- [ ] Clear the line before prompts, plans, diagnostics and replies. Keep quick verbose tool pairs together. Resume after input or continued work. Leave no frame or timer after completion, cancellation or failure.
-- [ ] Piped stdout and stream-off turns get no animation. Preserve reply text, tool behavior, stderr diagnostics, history and traces. No extra model requests.
+- [x] A streamed turn on a terminal shows a moving, single-line activity indicator and elapsed turn time that advances during silence and survives changes of activity. It fits narrow terminals.
+- [x] Both normal and verbose runs distinguish model waits from long tool activity. Show the current step when supplied and progress through tool results, including when a plan update is the only action. Keep arguments and model-provided labels out of the indicator.
+- [x] Clear the line before prompts, plans, diagnostics and replies. Keep quick verbose tool pairs together. Resume after input or continued work. Leave no frame or timer after completion, cancellation or failure.
+- [x] Piped stdout and stream-off turns get no animation. Preserve reply text, tool behavior, stderr diagnostics, history and traces. No extra model requests.
 
 ## Boundaries
 

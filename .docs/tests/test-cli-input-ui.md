@@ -1,5 +1,7 @@
 # E2E Spec: CLI Pending And Ask-User Input UI
 
+> The three-dot display is superseded by [terminal turn progress](../reqs/2026/12/15/req-terminal-turn-progress.md).
+
 ## Scenario: Pending Animation During Streamed Turn
 
 1. Run a local CLI turn in a TTY-like stdout capture.

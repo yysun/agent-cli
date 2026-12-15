@@ -1,5 +1,7 @@
 # Plan: CLI Pending And Ask-User Input UI
 
+> The three-dot display is superseded by [terminal turn progress](../../../../reqs/2026/12/15/req-terminal-turn-progress.md).
+
 ## Architecture
 
 Keep the work in the CLI turn boundary. `core/runtime-client.ts` already owns the provider loop and exposes `onToolCall` / `onToolResult`; it also accepts a provided tool executor from the completion loop. The local terminal UI belongs in `cli/src/turn-executor.ts`, where stdout/stderr/prompt behavior is already mediated.
