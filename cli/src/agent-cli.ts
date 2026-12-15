@@ -167,6 +167,7 @@ export function usageText(): string {
     '',
     'Runtime options override environment settings for this run:',
     '  --provider <name>                 --model <name>',
+    '  --provider chatgpt                Use ChatGPT sign-in from codex login',
     '  --base-url <url>                  API root for openai-compatible or ollama',
     '  --temperature <number>            --max-tokens <number>',
     '  --tool-permission <auto|ask|read> --reasoning-effort <level>',
@@ -181,6 +182,7 @@ export function usageText(): string {
     '  agent-cli --verbose "What should I do first?"',
     '  agent-cli --stream-off "What should I do first?"',
     '  agent-cli --workspace /path/to/workspace "Summarize this repo"',
+    '  agent-cli --provider chatgpt "Inspect the failing tests"',
     '  agent-cli --provider ollama --model my-model --base-url http://localhost:11434/v1 "Hello"',
     '  agent-cli --provider google --model gemini-2.5-pro "Summarize this repo"',
   ].join('\n');

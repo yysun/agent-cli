@@ -669,6 +669,7 @@ var BUILT_INS_WITHOUT_HUMAN_INPUT = {
   path_exists: true
 };
 var SUPPORTED_PROVIDERS = /* @__PURE__ */ new Set([
+  "chatgpt",
   "openai",
   "anthropic",
   "google",
@@ -678,6 +679,7 @@ var SUPPORTED_PROVIDERS = /* @__PURE__ */ new Set([
   "ollama"
 ]);
 var DEFAULT_MODELS = {
+  chatgpt: "gpt-6.3-astra",
   openai: "gpt-5"
 };
 function resolveRuntimeSelection(environment = process.env, agentConfig) {
@@ -728,6 +730,8 @@ function requireEnvironmentVariable(environment, variableName) {
 }
 function resolveProviderConfig(provider, environment, baseUrl) {
   switch (provider) {
+    case "chatgpt":
+      return {};
     case "openai":
       return {
         apiKey: requireEnvironmentVariable(environment, "OPENAI_API_KEY")
@@ -772,6 +776,9 @@ function validateRuntimeEnvironment(environment = process.env, agentConfig = {})
     throw new Error(`Unsupported LLM provider: ${configuredProvider}`);
   }
   const provider = normalizedProvider;
+  if (provider === "chatgpt" && (agentConfig.temperature !== void 0 || agentConfig.maxTokens !== void 0)) {
+    throw new Error("ChatGPT via Codex does not support --temperature or --max-tokens. Unset AGENT_CLI_TEMPERATURE and AGENT_CLI_MAX_TOKENS.");
+  }
   const providerConfig = resolveProviderConfig(provider, environment, agentConfig.baseUrl);
   const model = runtimeSelection.model || (provider === "azure" && "deployment" in providerConfig ? providerConfig.deployment : "");
   if (!model) {
@@ -3576,6 +3583,7 @@ function usageText() {
     "",
     "Runtime options override environment settings for this run:",
     "  --provider <name>                 --model <name>",
+    "  --provider chatgpt                Use ChatGPT sign-in from codex login",
     "  --base-url <url>                  API root for openai-compatible or ollama",
     "  --temperature <number>            --max-tokens <number>",
     "  --tool-permission <auto|ask|read> --reasoning-effort <level>",
@@ -3590,6 +3598,7 @@ function usageText() {
     '  agent-cli --verbose "What should I do first?"',
     '  agent-cli --stream-off "What should I do first?"',
     '  agent-cli --workspace /path/to/workspace "Summarize this repo"',
+    '  agent-cli --provider chatgpt "Inspect the failing tests"',
     '  agent-cli --provider ollama --model my-model --base-url http://localhost:11434/v1 "Hello"',
     '  agent-cli --provider google --model gemini-2.5-pro "Summarize this repo"'
   ].join("\n");

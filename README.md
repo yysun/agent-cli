@@ -192,6 +192,21 @@ Example:
 npm run agent-cli -- --provider openai --model gpt-5 "Inspect this repo"
 ```
 
+### ChatGPT subscription
+
+Install the [Codex CLI](https://developers.openai.com/codex/cli/) on PATH. Run `codex login` and choose **Sign in with ChatGPT**. If you already use Codex, check your login first.
+
+```sh
+codex login status
+agent-cli --provider chatgpt "Inspect the failing tests"
+```
+
+To select it for a workspace, set `AGENT_CLI_PROVIDER=chatgpt` in its `.env`. The default model is `gpt-6.3-astra`. Use `--model` or `AGENT_CLI_MODEL` to select a model available to your account.
+
+When switching from the example `.env`, remove the Ollama model or replace it, and unset `AGENT_CLI_TEMPERATURE` and `AGENT_CLI_MAX_TOKENS`. Codex does not expose those controls. Omit `--base-url`. No API key or local server is needed. If login fails, run `codex login` again with ChatGPT sign-in.
+
+The linked runtime sends conversation history, tool definitions and results through [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/). Subscription limits apply. Agent CLI keeps its normal tool permissions and chat storage. Each model call starts a fresh Codex process, so replies arrive a turn at a time. Codex web search is disabled.
+
 ### Custom API endpoints
 
 `--base-url` overrides `OPENAI_COMPATIBLE_BASE_URL` or `OLLAMA_BASE_URL` for one

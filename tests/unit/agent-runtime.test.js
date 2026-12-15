@@ -140,6 +140,35 @@ describe('agent-runtime', () => {
     });
   });
 
+  it('selects ChatGPT without API credentials and preserves configured models', async () => {
+    const { validateRuntimeEnvironment } = await import('../../core/agent-runtime.js');
+    const config = { provider: 'chatgpt' };
+    expect(validateRuntimeEnvironment({}, config)).toEqual({
+      provider: 'chatgpt', model: 'gpt-6.3-astra', providers: { chatgpt: {} },
+    });
+    expect(validateRuntimeEnvironment({ OPENAI_API_KEY: 'ignored' }, { ...config, model: 'custom' }))
+      .toEqual({ provider: 'chatgpt', model: 'custom', providers: { chatgpt: {} } });
+    expect(() => validateRuntimeEnvironment({}, { ...config, baseUrl: 'https://example.org' })).toThrow('--base-url');
+    expect(() => validateRuntimeEnvironment({}, { ...config, temperature: 0 })).toThrow('AGENT_CLI_TEMPERATURE');
+    expect(() => validateRuntimeEnvironment({}, { ...config, maxTokens: 4096 })).toThrow('AGENT_CLI_MAX_TOKENS');
+  });
+
+  it('reads ChatGPT selection from the workspace settings', async () => {
+    vi.stubEnv('AGENT_CLI_PROVIDER', 'chatgpt');
+    vi.stubEnv('AGENT_CLI_MODEL', 'workspace-model');
+    vi.stubEnv('AGENT_CLI_MAX_TOKENS', undefined);
+    vi.stubEnv('AGENT_CLI_TEMPERATURE', undefined);
+    try {
+      const { loadPersistedRuntimeConfig } = await import('../../core/agent-config.js');
+      const { validateRuntimeEnvironment } = await import('../../core/agent-runtime.js');
+      expect(validateRuntimeEnvironment({}, loadPersistedRuntimeConfig())).toMatchObject({
+        provider: 'chatgpt', model: 'workspace-model', providers: { chatgpt: {} },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('uses the provider and model from runtime config while still reading credentials from env', async () => {
     process.env.GOOGLE_API_KEY = 'test-google-key';
 

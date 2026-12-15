@@ -1,0 +1,3 @@
+# ChatGPT coding turn
+
+Run offline E2E tests excluding the separate paid-provider suite. With Codex signed in to ChatGPT and no API keys, create a disposable JavaScript workspace with a failing test and a single small source bug. Confirm the baseline failure. Run the built CLI with --provider chatgpt, verbose diagnostics, default streaming and automatic tool permission scoped to this disposable sample. Ask it to fix only the source and rerun tests. Expect chatgpt and the benchmark model in diagnostics, runtime tool calls, a final reply, an unchanged test file, a passing independent test and a local chat. Use no localhost bridge.

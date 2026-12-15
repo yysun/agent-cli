@@ -223,6 +223,14 @@ afterEach(async () => {
 });
 
 describe('agent-cli entrypoint', () => {
+  it('advertises ChatGPT login and passes the selected provider and model to the runtime', async () => {
+    const { parseArguments, usageText } = await loadCliModule();
+    expect(usageText()).toContain('codex login');
+    expect(parseArguments(['--provider', 'chatgpt', '--model', 'my-model', 'Hello'])).toMatchObject({
+      runtimeOverrides: { provider: 'chatgpt', model: 'my-model' },
+    });
+  });
+
   it('parses supported flags and rejects deleted world/agent flags', async () => {
     const { parseArguments } = await loadCliModule();
 

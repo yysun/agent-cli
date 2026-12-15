@@ -190,6 +190,7 @@ const BUILT_INS_WITHOUT_HUMAN_INPUT = {
 } satisfies Record<BuiltInToolName, boolean>;
 
 const SUPPORTED_PROVIDERS: Set<LLMProviderName> = new Set([
+  'chatgpt',
   'openai',
   'anthropic',
   'google',
@@ -200,6 +201,7 @@ const SUPPORTED_PROVIDERS: Set<LLMProviderName> = new Set([
 ]);
 
 const DEFAULT_MODELS: Partial<Record<LLMProviderName, string>> = {
+  chatgpt: 'gpt-6.3-astra',
   openai: 'gpt-5',
 };
 
@@ -304,6 +306,8 @@ function requireAnyEnvironmentVariable(environment, variableNames) {
  */
 function resolveProviderConfig(provider: LLMProviderName, environment: NodeJS.ProcessEnv, baseUrl?: string): ProviderConfig {
   switch (provider) {
+    case 'chatgpt':
+      return {};
     case 'openai':
       return {
         apiKey: requireEnvironmentVariable(environment, 'OPENAI_API_KEY'),
@@ -358,6 +362,10 @@ export function validateRuntimeEnvironment(environment: NodeJS.ProcessEnv = proc
   }
 
   const provider = normalizedProvider as LLMProviderName;
+
+  if (provider === 'chatgpt' && (agentConfig.temperature !== undefined || agentConfig.maxTokens !== undefined)) {
+    throw new Error('ChatGPT via Codex does not support --temperature or --max-tokens. Unset AGENT_CLI_TEMPERATURE and AGENT_CLI_MAX_TOKENS.');
+  }
 
   const providerConfig = resolveProviderConfig(provider, environment, agentConfig.baseUrl);
   const model = runtimeSelection.model || (
