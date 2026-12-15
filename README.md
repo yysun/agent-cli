@@ -29,10 +29,18 @@ agent-cli --help
 
 ## Build from source
 
+Keep `agent-cli` and `llm-runtime` in sibling directories. This checkout uses
+`../llm-runtime` directly. From `agent-cli`, build the runtime before the CLI.
+
 ```sh
+npm --prefix ../llm-runtime ci
+npm --prefix ../llm-runtime run build
 npm ci
 npm run build
 ```
+
+After editing runtime source, rerun `npm --prefix ../llm-runtime run build`.
+The CLI loads the linked runtime on its next invocation.
 
 ## Run
 
@@ -278,6 +286,10 @@ npm run test:offline
 ```
 
 ## Publish to npm
+
+Before tagging the CLI, publish a runtime version that exports
+`llm-runtime/coding-tools`, replace the local dependency with that version
+and regenerate the lockfile. The release runner has no sibling checkout.
 
 [Publish to npm](https://github.com/yysun/agent-cli/actions/workflows/publish.yml)
 runs when you push a new stable tag (`X.Y.Z` or `vX.Y.Z`) matching the version in

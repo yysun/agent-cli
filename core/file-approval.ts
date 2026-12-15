@@ -1,5 +1,5 @@
 /** Prepare a bounded before/after view and bind it to one frozen runtime call. */
-import { replacement, workspaceFile } from './vendor/coding-tools.js';
+import { replacement, workspaceFile } from 'llm-runtime/coding-tools';
 
 type Args = Record<string, unknown>;
 

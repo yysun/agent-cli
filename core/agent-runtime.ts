@@ -60,7 +60,7 @@ import type {
 
 import { buildSkillInventoryMessage, isGlobalSkillLoadingEnabled } from './agent-files.js';
 import { GLOBAL_SKILLS_ROOTS, SKILLS_ROOT, WORKSPACE_ROOT } from './paths.js';
-import { codingTools } from './vendor/coding-tools.js';
+import { codingTools } from 'llm-runtime/coding-tools';
 import { prepareFileApproval } from './file-approval.js';
 import { PLAN_TOOL_NAME, TurnPlan } from './turn-plan.js';
 import type { TurnPlanSnapshot } from './turn-plan.js';
