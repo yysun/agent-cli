@@ -810,9 +810,10 @@ describe('agent-cli entrypoint', () => {
     process.env.OPENAI_API_KEY = 'test-openai-key';
     const chunks = [];
     const terminal = { isTTY: true, write: chunk => chunks.push(chunk) };
-    const runChatTurn = async ({ onToolCall, onToolResult, onStreamChunk }) => {
+    const runChatTurn = async ({ onToolCall, onToolResult, onModelResponse, onStreamChunk }) => {
       const call = { id: 'a', name: 'load_skill', arguments: '{"skill_id":"sample"}' };
       onToolCall(call);
+      onModelResponse({ type: 'tool_calls' });
       vi.advanceTimersByTime(1500);
       onToolResult({ ...call, result: 'Loaded', durationMs: 1500 });
       await onStreamChunk({ content: 'done' });

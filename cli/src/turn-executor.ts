@@ -440,9 +440,11 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
             }
 
             if (options.verbose) {
-              pendingDisplay.clear();
+              // A queued assistant message can arrive after the tool has started.
+              // Only interrupt its live row when we actually write a diagnostic.
               const diagnostic = formatModelResponseDiagnostic(response);
               if (diagnostic) {
+                pendingDisplay.clear();
                 verboseDisplay.writeDiagnostic(diagnostic, 'model_response');
                 lastStreamType = 'model_response';
               }

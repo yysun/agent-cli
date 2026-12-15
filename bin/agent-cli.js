@@ -3515,9 +3515,9 @@ function createTurnExecutor(options) {
             annotatePendingTextTraceEvents(response);
           }
           if (options.verbose) {
-            pendingDisplay.clear();
             const diagnostic = formatModelResponseDiagnostic(response);
             if (diagnostic) {
+              pendingDisplay.clear();
               verboseDisplay.writeDiagnostic(diagnostic, "model_response");
               lastStreamType = "model_response";
             }

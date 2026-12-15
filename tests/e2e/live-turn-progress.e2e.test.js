@@ -66,7 +66,7 @@ async function withFixture(rounds, test) {
     const options = { cwd: root, env: runtimeEnv(provider.baseUrl) };
     const run = (message, ...flags) => execute(process.execPath, args(message, flags), { ...options, timeout: 12000 });
     // Exercise the built CLI with a deterministic terminal width even on a CI pipe.
-    const tty = 'Object.assign(process.stdout, { isTTY: true, columns: 80 })';
+    const tty = 'for (const stream of [process.stdout, process.stderr]) Object.assign(stream, { isTTY: true, columns: 80 })';
     const runTTY = (message, ...flags) => execute(process.execPath,
       ['--import', 'data:text/javascript,' + encodeURIComponent(tty), ...args(message, flags)],
       { ...options, timeout: 12000 });
@@ -99,7 +99,7 @@ it('ends a direct answer in one round with no control tools offered', async () =
   });
 });
 
-it('keeps a terminal informed through a plan-only round and slow command without saving frames', async () => {
+it.each([false, true])('shows a plan-only wait and slow command without saving frames (verbose=%s)', async verbose => {
   const reply = 'Command verified.';
   await withFixture([
     [plan({ [INSPECT]: 'completed', [VERIFY]: 'in_progress' })],
@@ -114,12 +114,19 @@ it('keeps a terminal informed through a plan-only round and slow command without
       return reply;
     },
   ], async ({ root, runTTY, provider }) => {
-    const result = await runTTY('Check the fixture.', '--new-chat', '--stream-trace');
+    const result = await runTTY('Check the fixture.', '--new-chat', '--stream-trace', ...(verbose ? ['--verbose'] : []));
     expect(provider.requests).toHaveLength(3);
     expect(result.stdout).toContain('Waiting for model · 0s');
     expect(result.stdout).toMatch(/Waiting for model · [1-9]\d*s · Step 2\/2/u);
     expect(result.stdout).toMatch(/Running command · [1-9]\d*s · Step 2\/2/u);
-    expect(result.stdout).toMatch(/Waiting for model · [1-9]\d*s · Step 2\/2 · 1 tool\r\u001b\[2KCommand verified\.\n$/u);
+    expect(result.stdout).toMatch(/Waiting for model · [1-9]\d*s · Step 2\/2 · 1 tool\r\u001b\[2K/u);
+    expect(result.stdout).toMatch(/Command verified\.\n$/u);
+    if (verbose) {
+      expect(result.stderr).toContain('↳ shell_cmd');
+      expect(result.stderr).toContain('✓ shell_cmd');
+    } else {
+      expect(result.stdout).toContain('1 tool\r\u001b[2KCommand verified.\n');
+    }
     expect(result.stdout.split(reply)).toHaveLength(2);
     expect(result.stdout).not.toMatch(/marker|shell_cmd|Verify the fixture/u);
     expect(result.stderr).toContain(VERIFY + ' [Working]');
