@@ -172,6 +172,7 @@ export function usageText(): string {
     '  chatgpt and claude-code           Omit --temperature and --max-tokens',
     '  --base-url <url>                  API root for openai-compatible or ollama',
     '  --temperature <number>            --max-tokens <number>',
+    '  --context-budget <tokens>         Estimated message budget (default 32000)',
     '  --tool-permission <auto|ask|read> --reasoning-effort <level>',
     '  --past-messages <count>           --stream-trace <true|false>',
     '  --web-search <true|false|low|medium|high>',
@@ -401,6 +402,13 @@ export function parseArguments(argv: string[]): ParsedArguments {
       if (flagName === 'temperature') {
         const result = readFlagValue(argv, index, inlineValue, flagName);
         runtimeOverrides.temperature = result.value;
+        index = result.nextIndex;
+        continue;
+      }
+
+      if (flagName === 'context-budget') {
+        const result = readFlagValue(argv, index, inlineValue, flagName);
+        runtimeOverrides['context-budget'] = result.value;
         index = result.nextIndex;
         continue;
       }

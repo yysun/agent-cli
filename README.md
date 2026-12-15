@@ -154,7 +154,15 @@ timing out, or submitting an invalid answer cancels the turn; it never authorize
 later tool call. A one-shot run without a terminal does not offer `ask_user_input`;
 the model asks in its reply instead, and the next message can answer it.
 
-`AGENT_CLI_PAST_MESSAGES` controls how many prior messages are sent to the model. When it is unset, the full persisted conversation is sent; set it to `0` to send none, or to `N` to send the last `N`.
+### Context budget
+
+Each model call, including calls after tools run, has a default budget of **32,000 estimated message tokens**. Set `--context-budget 8000` for a smaller window or set `AGENT_CLI_CONTEXT_BUDGET` in the workspace. The flag takes precedence. Use a positive integer. The CLI estimates one token per three UTF-8 bytes of the JSON message array, rounded up. Actual tokenization varies. Leave room for tool definitions, runtime tool guidance, provider formatting and the response. `--max-tokens` controls output separately.
+
+`--past-messages` or `AGENT_CLI_PAST_MESSAGES` first limits eligible history. Unset considers the full chat, `0` excludes history and `N` considers the last N messages. A leading tool result whose call falls outside that range is skipped.
+
+When messages exceed the budget, the CLI shortens tool output to marked excerpts and drops older turns or whole tool exchanges as needed. It keeps system instructions, your latest request, current clarification answers and the latest active tool batch. Only the model view changes. No extra model call or summary is saved. Resume the chat with a larger budget to include more of the original transcript.
+
+If required messages alone exceed the limit, the CLI stops before the next model request. Tools may already have changed files. Completed calls and results are saved before reporting the budget error. Check that work before continuing with a larger budget.
 
 LLM-time defaults come from the selected workspace `.env`:
 
@@ -163,6 +171,7 @@ AGENT_CLI_PROVIDER=openai
 AGENT_CLI_MODEL=gpt-5
 AGENT_CLI_TEMPERATURE=0.2
 AGENT_CLI_MAX_TOKENS=4096
+AGENT_CLI_CONTEXT_BUDGET=32000
 AGENT_CLI_TOOL_PERMISSION=ask
 AGENT_CLI_REASONING_EFFORT=medium
 AGENT_CLI_PAST_MESSAGES=20
@@ -179,6 +188,7 @@ CLI flags override `.env`:
 - `--base-url <url>` (for `openai-compatible` and `ollama`)
 - `--temperature <number>`
 - `--max-tokens <number>`
+- `--context-budget <tokens>`
 - `--tool-permission <auto|ask|read>` (`ask` prompts on the terminal before each tool call)
 - `--reasoning-effort <level>`
 - `--past-messages <count>`

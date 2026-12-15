@@ -8,6 +8,7 @@ source_paths:
   - "cli/src/agent-cli.ts"
   - "cli/src/turn-executor.ts"
   - "core/agent-runtime.ts"
+  - "core/context-budget.ts"
   - "core/chat-store.ts"
   - "core/workspace-environment.ts"
 updated_at: "2026-12-12"
@@ -23,7 +24,7 @@ This is the path for a normal local run such as `agent-cli "Summarize this repo"
 4. Runtime defaults from `.env` and CLI overrides are normalized by `resolveEffectiveAgentConfig()`.
 5. The CLI loads `AGENTS.md`, skill inventory, and the requested chat.
 6. `createTurnExecutor()` calls `runChatTurn()` in [[model-runner-handoff]].
-7. `core/agent-runtime.ts` validates provider/model settings, creates the `llm-runtime` environment, builds system messages, and runs the completion loop.
+7. `core/agent-runtime.ts` applies the prior-message cap, builds system messages and runs the completion loop. Each call uses `prepareMessages` to apply the [context budget](../../README.md#context-budget) in `core/context-budget.ts`. The CLI shortens or removes earlier context only in the outgoing view. A budget failure after tool work preserves completed calls and results through the normal save path.
 8. Tool calls are handled by `llm-runtime`; terminal `ask_user_input` calls are intercepted by the CLI. A one-shot run without a terminal does not offer `ask_user_input` (every other built-in stays), so a clarifying question comes back as the reply.
    The turn ends when the model replies in plain text without tool calls (`defaultTextResponseMode: 'final_text'`), as in Claude Code and Codex. That reply is the output, verbatim. No control tools (`final_answer`, `blocked`) are offered; a stray control call still ends the turn (`final_answer` with its answer, `blocked` as a failure). The `update_plan` checklist is display only: open steps show as Unfinished when the turn ends, and the reply is printed unchanged. Truncated or empty replies fail the turn rather than being printed.
 9. Completed messages are saved by [[chat-store]] under `.agent-cli/chats/{chatId}`.

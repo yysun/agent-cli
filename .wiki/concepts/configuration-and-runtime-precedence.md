@@ -51,6 +51,7 @@ Allowed runtime defaults include:
 - `AGENT_CLI_MODEL`
 - `AGENT_CLI_TEMPERATURE`
 - `AGENT_CLI_MAX_TOKENS`
+- `AGENT_CLI_CONTEXT_BUDGET` sets the [estimated message budget](../../README.md#context-budget).
 - `AGENT_CLI_TOOL_PERMISSION`
 - `AGENT_CLI_REASONING_EFFORT`
 - `AGENT_CLI_PAST_MESSAGES`

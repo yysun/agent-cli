@@ -62,6 +62,7 @@ import { buildSkillInventoryMessage, isGlobalSkillLoadingEnabled } from './agent
 import { GLOBAL_SKILLS_ROOTS, SKILLS_ROOT, WORKSPACE_ROOT } from './paths.js';
 import { codingTools } from 'llm-runtime/coding-tools';
 import { prepareFileApproval } from './file-approval.js';
+import { ContextBudgetError, prepareContext } from './context-budget.js';
 import { PLAN_TOOL_NAME, TurnPlan } from './turn-plan.js';
 import type { TurnPlanSnapshot } from './turn-plan.js';
 
@@ -71,6 +72,7 @@ type RuntimeAgentConfig = {
   baseUrl?: string;
   temperature?: number;
   maxTokens?: number;
+  contextBudget?: number;
   maxToolTurns?: number;
   toolPermission?: ToolPermission;
   reasoningEffort?: ReasoningEffort;
@@ -123,6 +125,7 @@ export type CancelledChatTurn = ChatTurnBase & {
 export type ChatTurnResult =
   | CompletedChatTurn
   | PendingChatTurn
+  | (ChatTurnBase & { status: 'failed'; assistantText: ''; error: string })
   | CancelledChatTurn;
 
 type RuntimeToolCallHandler = (request: {
@@ -552,9 +555,10 @@ function unresolvedToolCallName(toolCall) {
 }
 
 /**
- * @param {{ status?: unknown, toolCalls?: unknown[] }} result
+ * @param {{ status?: unknown, toolCalls?: unknown[], error?: string }} result
  */
 export function assertCompletedChatTurn(result) {
+  if (result?.status === 'failed') throw new Error(result.error);
   if (result?.status !== 'tool_calls') {
     return;
   }
@@ -631,7 +635,10 @@ function selectContextMessages(messages, historyMessageLimit) {
     return [];
   }
 
-  return messages.slice(-historyMessageLimit);
+  // A count boundary may fall inside a multi-tool batch. Never replay its orphaned results.
+  let start = Math.max(0, messages.length - historyMessageLimit);
+  while (messages[start]?.role === 'tool') start++;
+  return messages.slice(start);
 }
 
 /**
@@ -773,6 +780,7 @@ export async function runChatTurn({
     let failureError: string | null = null;
     let turnCancellation: ChatTurnCancellation | null = null;
     let pendingToolCalls: any[] = [];
+    let budgetExceeded = false;
 
     const approvedFiles = new WeakMap<object, () => Promise<void>>();
     const completionOptions: LLMRuntimeCompleteOptions = {
@@ -783,6 +791,14 @@ export async function runChatTurn({
       provider: runtimeSettings.provider,
       model: runtimeSettings.model,
       messages: [...systemMessages, ...contextMessages, pendingUserMessage],
+      prepareMessages: messages => {
+        try {
+          return prepareContext(messages, runtimeAgentConfig.contextBudget);
+        } catch (error) {
+          budgetExceeded = error instanceof ContextBudgetError;
+          throw error;
+        }
+      },
       context: { ...executionContext, ...(abortSignal ? { abortSignal } : {}) },
       ...(typeof runtimeAgentConfig.temperature === 'number' ? { temperature: runtimeAgentConfig.temperature } : {}),
       ...(typeof runtimeAgentConfig.maxTokens === 'number' ? { maxTokens: runtimeAgentConfig.maxTokens } : {}),
@@ -986,7 +1002,11 @@ export async function runChatTurn({
       resumeMessages = completionOptions.messages;
 
       if (!stream) {
-        const completionResult = await complete(completionOptions);
+        const completionResult = await complete(completionOptions).catch(error => {
+          // Buffered errors carry the original results. Streaming already emitted them individually.
+          if (budgetExceeded && error.result) return error.result;
+          throw error;
+        });
         emitModelResponse(onModelResponse, completionResult.raw, undefined);
         resumeMessages = completionResult.messages ?? completionOptions.messages;
 
@@ -1165,6 +1185,10 @@ export async function runChatTurn({
     }
 
     if (failureError) {
+      if (budgetExceeded && persistedMessages.slice(chat.messages.length + 1).some(m => m.role === 'tool')) {
+        // The executor saves completed work before assertCompletedChatTurn reports the failure.
+        return { status: 'failed', assistantText: '', messages: publicMessages(), error: failureError };
+      }
       throw new Error(failureError);
     }
 

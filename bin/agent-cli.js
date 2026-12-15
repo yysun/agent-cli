@@ -156,6 +156,7 @@ var AGENT_CONFIG_ALIASES = {
   baseUrl: ["baseUrl", "base-url"],
   temperature: ["temperature"],
   maxTokens: ["maxTokens", "maxOutputTokens", "tokens", "max-tokens", "max-output-tokens"],
+  contextBudget: ["contextBudget", "context-budget"],
   maxToolTurns: ["maxToolTurns", "max_tool_turns", "max-tool-turns", "maxConsecutiveToolTurns"],
   toolPermission: ["toolPermission", "permission", "permissions", "tool-permission"],
   reasoningEffort: ["reasoningEffort", "reasoning", "reasoning-effort"],
@@ -178,6 +179,7 @@ function normalizeAgentConfig(source) {
       readAliasedValue(configSource, AGENT_CONFIG_ALIASES.maxTokens),
       "maxTokens"
     ),
+    contextBudget: normalizePositiveInteger(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.contextBudget), "contextBudget"),
     maxToolTurns: normalizePositiveInteger(
       readAliasedValue(configSource, AGENT_CONFIG_ALIASES.maxToolTurns),
       "maxToolTurns"
@@ -215,6 +217,7 @@ function loadPersistedRuntimeConfig() {
     model: process.env.AGENT_CLI_MODEL,
     temperature: process.env.AGENT_CLI_TEMPERATURE,
     maxTokens: process.env.AGENT_CLI_MAX_TOKENS,
+    contextBudget: process.env.AGENT_CLI_CONTEXT_BUDGET,
     maxToolTurns: process.env.AGENT_CLI_MAX_TOOL_TURNS,
     toolPermission: process.env.AGENT_CLI_TOOL_PERMISSION,
     reasoningEffort: process.env.AGENT_CLI_REASONING_EFFORT,
@@ -537,6 +540,96 @@ async function prepareFileApproval(root, tool, args) {
       }
     }
   };
+}
+
+// core/context-budget.ts
+var DEFAULT_CONTEXT_BUDGET = 32e3;
+var ContextBudgetError = class extends Error {
+};
+var omitted = "\n[Earlier conversation omitted to fit the context budget. Recheck missing details before acting.]";
+var excerpt = "\n[Tool output compacted. Middle omitted.]\n";
+var size = (message) => Buffer.byteLength(JSON.stringify(message)) + 1;
+function shorten(message, target) {
+  const { content } = message;
+  let low = 0;
+  let high = Math.min(content.length, target);
+  const preview = (length) => {
+    const head = content.slice(0, Math.ceil(length / 2)).replace(/[\uD800-\uDBFF]$/, "");
+    const tail = content.slice(content.length - Math.floor(length / 2)).replace(/^[\uDC00-\uDFFF]/, "");
+    return { ...message, content: head + excerpt + tail };
+  };
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (size(preview(mid)) <= target) low = mid;
+    else high = mid - 1;
+  }
+  return preview(low);
+}
+function prepareContext(messages, budget = DEFAULT_CONTEXT_BUDGET) {
+  const limit = budget * 3;
+  const sizes = messages.map(size);
+  let total = sizes.reduce((sum, bytes) => sum + bytes, 1);
+  if (total <= limit) return messages;
+  const view = messages.slice();
+  let current = -1;
+  let latestBatch = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") {
+      current = i;
+      break;
+    }
+    if (latestBatch < 0 && messages[i].tool_calls?.length) latestBatch = i;
+  }
+  const removable = [];
+  const latestResults = [];
+  let group = [];
+  let human = false;
+  let newest = false;
+  function trim(index, floor) {
+    if (total <= limit || sizes[index] <= floor) return;
+    const shorter = shorten(view[index], Math.max(floor, sizes[index] - (total - limit)));
+    const bytes = size(shorter);
+    if (bytes >= sizes[index]) return;
+    total -= sizes[index] - bytes;
+    sizes[index] = bytes;
+    view[index] = shorter;
+  }
+  for (const [i, message] of messages.entries()) {
+    if (message.role === "system" || i === current) continue;
+    if (message.role !== "tool") {
+      newest = i === latestBatch && i > current;
+      human = message.tool_calls?.some((c) => c.function.name === "ask_user_input") ?? false;
+      if (i > current || message.role === "user" || !group.length) {
+        group = [];
+        if (!newest && !(human && i > current)) removable.push(group);
+      }
+    } else if (!human) {
+      if (newest) latestResults.push(i);
+      else trim(i, 1024);
+    }
+    group.push(i);
+  }
+  for (const i of latestResults) trim(i, Math.floor(limit / 2));
+  if (total <= limit) return view;
+  if (removable.length) {
+    const system = view.findIndex((m) => m.role === "system");
+    if (system >= 0) {
+      view[system] = { ...view[system], content: view[system].content + omitted };
+      total += size(view[system]) - sizes[system];
+    }
+    for (const indices of removable) {
+      for (const i of indices) {
+        total -= sizes[i];
+        delete view[i];
+      }
+      if (total <= limit) break;
+    }
+  }
+  for (const i of latestResults) trim(i, 0);
+  if (total > limit) {
+    throw new ContextBudgetError(`Required messages exceed the context budget of ${budget} estimated tokens. Increase --context-budget or shorten the request.`);
+  }
+  return view.filter(Boolean);
 }
 
 // core/turn-plan.ts
@@ -891,6 +984,7 @@ function unresolvedToolCallName(toolCall) {
   return name || "unknown_tool";
 }
 function assertCompletedChatTurn(result) {
+  if (result?.status === "failed") throw new Error(result.error);
   if (result?.status !== "tool_calls") {
     return;
   }
@@ -931,7 +1025,9 @@ function selectContextMessages(messages, historyMessageLimit) {
   if (historyMessageLimit === 0) {
     return [];
   }
-  return messages.slice(-historyMessageLimit);
+  let start = Math.max(0, messages.length - historyMessageLimit);
+  while (messages[start]?.role === "tool") start++;
+  return messages.slice(start);
 }
 function selectNewRuntimeMessages(runtimeMessages, inputMessageCount) {
   return runtimeMessages.slice(inputMessageCount).filter((message) => message?.role !== "system");
@@ -1044,6 +1140,7 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
     let failureError = null;
     let turnCancellation = null;
     let pendingToolCalls = [];
+    let budgetExceeded = false;
     const approvedFiles = /* @__PURE__ */ new WeakMap();
     const completionOptions = {
       environment: runtime,
@@ -1053,6 +1150,14 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
       provider: runtimeSettings.provider,
       model: runtimeSettings.model,
       messages: [...systemMessages, ...contextMessages, pendingUserMessage],
+      prepareMessages: (messages) => {
+        try {
+          return prepareContext(messages, runtimeAgentConfig.contextBudget);
+        } catch (error) {
+          budgetExceeded = error instanceof ContextBudgetError;
+          throw error;
+        }
+      },
       context: { ...executionContext, ...abortSignal ? { abortSignal } : {} },
       ...typeof runtimeAgentConfig.temperature === "number" ? { temperature: runtimeAgentConfig.temperature } : {},
       ...typeof runtimeAgentConfig.maxTokens === "number" ? { maxTokens: runtimeAgentConfig.maxTokens } : {},
@@ -1227,7 +1332,10 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
       pendingToolCalls = [];
       resumeMessages = completionOptions.messages;
       if (!stream) {
-        const completionResult = await complete(completionOptions);
+        const completionResult = await complete(completionOptions).catch((error) => {
+          if (budgetExceeded && error.result) return error.result;
+          throw error;
+        });
         emitModelResponse(onModelResponse, completionResult.raw, void 0);
         resumeMessages = completionResult.messages ?? completionOptions.messages;
         if (completionResult.status === "failed") {
@@ -1393,6 +1501,9 @@ ${HUMAN_INPUT_BATCH_INSTRUCTION}` } : message);
       }
     }
     if (failureError) {
+      if (budgetExceeded && persistedMessages.slice(chat.messages.length + 1).some((m) => m.role === "tool")) {
+        return { status: "failed", assistantText: "", messages: publicMessages(), error: failureError };
+      }
       throw new Error(failureError);
     }
     if (turnCancellation) {
@@ -1447,6 +1558,7 @@ var DOTENV_ALLOWED_ENV_KEYS = /* @__PURE__ */ new Set([
   "AGENT_CLI_MODEL",
   "AGENT_CLI_TEMPERATURE",
   "AGENT_CLI_MAX_TOKENS",
+  "AGENT_CLI_CONTEXT_BUDGET",
   "AGENT_CLI_MAX_TOOL_TURNS",
   "AGENT_CLI_TOOL_PERMISSION",
   "AGENT_CLI_REASONING_EFFORT",
@@ -1464,6 +1576,7 @@ AGENT_CLI_PROVIDER=ollama
 AGENT_CLI_MODEL=emma4:e4b
 AGENT_CLI_TEMPERATURE=1
 AGENT_CLI_MAX_TOKENS=4096
+AGENT_CLI_CONTEXT_BUDGET=32000
 AGENT_CLI_MAX_TOOL_TURNS=24
 AGENT_CLI_TOOL_PERMISSION=ask
 AGENT_CLI_REASONING_EFFORT=medium
@@ -3592,6 +3705,7 @@ function usageText() {
     "  chatgpt and claude-code           Omit --temperature and --max-tokens",
     "  --base-url <url>                  API root for openai-compatible or ollama",
     "  --temperature <number>            --max-tokens <number>",
+    "  --context-budget <tokens>         Estimated message budget (default 32000)",
     "  --tool-permission <auto|ask|read> --reasoning-effort <level>",
     "  --past-messages <count>           --stream-trace <true|false>",
     "  --web-search <true|false|low|medium|high>",
@@ -3761,6 +3875,12 @@ function parseArguments(argv) {
       if (flagName === "temperature") {
         const result = readFlagValue(argv, index, inlineValue, flagName);
         runtimeOverrides.temperature = result.value;
+        index = result.nextIndex;
+        continue;
+      }
+      if (flagName === "context-budget") {
+        const result = readFlagValue(argv, index, inlineValue, flagName);
+        runtimeOverrides["context-budget"] = result.value;
         index = result.nextIndex;
         continue;
       }

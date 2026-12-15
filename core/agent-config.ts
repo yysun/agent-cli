@@ -248,6 +248,7 @@ export type AgentConfig = {
   baseUrl?: string;
   temperature?: number;
   maxTokens?: number;
+  contextBudget?: number;
   maxToolTurns?: number;
   toolPermission?: 'auto' | 'ask' | 'read';
   reasoningEffort?: 'default' | 'none' | 'low' | 'medium' | 'high';
@@ -263,6 +264,7 @@ const AGENT_CONFIG_ALIASES = {
   baseUrl: ['baseUrl', 'base-url'],
   temperature: ['temperature'],
   maxTokens: ['maxTokens', 'maxOutputTokens', 'tokens', 'max-tokens', 'max-output-tokens'],
+  contextBudget: ['contextBudget', 'context-budget'],
   maxToolTurns: ['maxToolTurns', 'max_tool_turns', 'max-tool-turns', 'maxConsecutiveToolTurns'],
   toolPermission: ['toolPermission', 'permission', 'permissions', 'tool-permission'],
   reasoningEffort: ['reasoningEffort', 'reasoning', 'reasoning-effort'],
@@ -292,6 +294,7 @@ export function normalizeAgentConfig(source) {
       readAliasedValue(configSource, AGENT_CONFIG_ALIASES.maxTokens),
       'maxTokens',
     ),
+    contextBudget: normalizePositiveInteger(readAliasedValue(configSource, AGENT_CONFIG_ALIASES.contextBudget), 'contextBudget'),
     maxToolTurns: normalizePositiveInteger(
       readAliasedValue(configSource, AGENT_CONFIG_ALIASES.maxToolTurns),
       'maxToolTurns',
@@ -333,6 +336,7 @@ export function loadPersistedRuntimeConfig() {
     model: process.env.AGENT_CLI_MODEL,
     temperature: process.env.AGENT_CLI_TEMPERATURE,
     maxTokens: process.env.AGENT_CLI_MAX_TOKENS,
+    contextBudget: process.env.AGENT_CLI_CONTEXT_BUDGET,
     maxToolTurns: process.env.AGENT_CLI_MAX_TOOL_TURNS,
     toolPermission: process.env.AGENT_CLI_TOOL_PERMISSION,
     reasoningEffort: process.env.AGENT_CLI_REASONING_EFFORT,

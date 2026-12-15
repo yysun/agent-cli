@@ -12,6 +12,7 @@ const ENV_KEYS = [
   'AGENT_CLI_MODEL',
   'AGENT_CLI_TEMPERATURE',
   'AGENT_CLI_MAX_TOKENS',
+  'AGENT_CLI_CONTEXT_BUDGET',
   'AGENT_CLI_TOOL_PERMISSION',
   'AGENT_CLI_REASONING_EFFORT',
   'AGENT_CLI_PAST_MESSAGES',
@@ -48,6 +49,7 @@ describe('agent-config', () => {
       modal: 'gemini-2.5-pro',
       temperature: '0.2',
       tokens: '2048',
+      'context-budget': '64000',
       permissions: 'read',
       reasoning: 'medium',
       past_messages: '8',
@@ -58,6 +60,7 @@ describe('agent-config', () => {
       model: 'gemini-2.5-pro',
       temperature: 0.2,
       maxTokens: 2048,
+      contextBudget: 64000,
       toolPermission: 'read',
       reasoningEffort: 'medium',
       pastMessages: 8,
@@ -73,6 +76,7 @@ describe('agent-config', () => {
     process.env.AGENT_CLI_MODEL = 'claude-sonnet-4-5';
     process.env.AGENT_CLI_TEMPERATURE = '0.4';
     process.env.AGENT_CLI_MAX_TOKENS = '2048';
+    process.env.AGENT_CLI_CONTEXT_BUDGET = '8000';
     process.env.AGENT_CLI_TOOL_PERMISSION = 'ask';
     process.env.AGENT_CLI_REASONING_EFFORT = 'high';
     process.env.AGENT_CLI_PAST_MESSAGES = '15';
@@ -87,6 +91,7 @@ describe('agent-config', () => {
       model: 'claude-sonnet-4-5',
       temperature: 0.4,
       maxTokens: 2048,
+      contextBudget: 8000,
       toolPermission: 'ask',
       reasoningEffort: 'high',
       pastMessages: 15,
