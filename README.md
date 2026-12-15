@@ -29,18 +29,13 @@ agent-cli --help
 
 ## Build from source
 
-Keep `agent-cli` and `llm-runtime` in sibling directories. This checkout uses
-`../llm-runtime` directly. From `agent-cli`, build the runtime before the CLI.
+From the `agent-cli` checkout, install the locked dependencies and build the CLI.
+`npm ci` installs the published `llm-runtime` package from npm.
 
 ```sh
-npm --prefix ../llm-runtime ci
-npm --prefix ../llm-runtime run build
 npm ci
 npm run build
 ```
-
-After editing runtime source, rerun `npm --prefix ../llm-runtime run build`.
-The CLI loads the linked runtime on its next invocation.
 
 ## Run
 
@@ -215,7 +210,7 @@ To select it for a workspace, set `AGENT_CLI_PROVIDER=chatgpt` in its `.env`. Th
 
 When switching from the example `.env`, remove the Ollama model or replace it, and unset `AGENT_CLI_TEMPERATURE` and `AGENT_CLI_MAX_TOKENS`. Codex does not expose those controls. Omit `--base-url`. No API key or local server is needed. If login fails, run `codex login` again with ChatGPT sign-in.
 
-The linked runtime sends conversation history, tool definitions and results through [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/). Subscription limits apply. Agent CLI keeps its normal tool permissions and chat storage. Each model call starts a fresh Codex process, so replies arrive a turn at a time. Codex web search is disabled.
+The runtime sends conversation history, tool definitions and results through [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/). Subscription limits apply. Agent CLI keeps its normal tool permissions and chat storage. Each model call starts a fresh Codex process, so replies arrive a turn at a time. Codex web search is disabled.
 
 ### Claude Code subscription
 
@@ -231,7 +226,7 @@ Set `AGENT_CLI_PROVIDER=claude-code` in the workspace `.env` to reuse this selec
 
 The provider requires a first-party Claude subscription login. For a sign-in error, check `claude auth status` and sign in again. The separate `anthropic` provider uses an API key. Omit `--base-url`, `AGENT_CLI_TEMPERATURE` and `AGENT_CLI_MAX_TOKENS`. Supported reasoning efforts are default, low, medium and high.
 
-The linked runtime sends each turn's messages, tool definitions and results through [Claude Code print mode](https://code.claude.com/docs/en/headless). Responses arrive one model turn at a time. Agent CLI retains chat storage and tool approvals. Claude Code's native tools and search are disabled. [Plan usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) and any extra usage settings on the account apply.
+The runtime sends each turn's messages, tool definitions and results through [Claude Code print mode](https://code.claude.com/docs/en/headless). Responses arrive one model turn at a time. Agent CLI retains chat storage and tool approvals. Claude Code's native tools and search are disabled. [Plan usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) and any extra usage settings on the account apply.
 
 ### Custom API endpoints
 
@@ -329,9 +324,9 @@ npm run test:offline
 
 ## Publish to npm
 
-Before tagging the CLI, publish a runtime version that exports
-`llm-runtime/coding-tools`, replace the local dependency with that version
-and regenerate the lockfile. The release runner has no sibling checkout.
+When upgrading the runtime, pin the published version with
+`npm install --save-exact llm-runtime@<version>` and commit both `package.json`
+and `package-lock.json`. Run `npm run test:offline` before tagging the CLI.
 
 [Publish to npm](https://github.com/yysun/agent-cli/actions/workflows/publish.yml)
 runs when you push a new stable tag (`X.Y.Z` or `vX.Y.Z`) matching the version in

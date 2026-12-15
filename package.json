@@ -37,7 +37,7 @@
   "type": "module",
   "dependencies": {
     "dotenv": "^18.0.10",
-    "llm-runtime": "../llm-runtime"
+    "llm-runtime": "0.12.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -31,7 +31,7 @@ The old `server/`, `web/`, and `agent-world-cli` surfaces are deleted.
 
 ## Main Commands
 
-- Build the sibling `../llm-runtime` checkout first. The CLI's local dependency links to it on `npm ci`. Rebuild the runtime after editing its TypeScript. See [Build from source](../../README.md#build-from-source).
+- `npm ci` installs the pinned `llm-runtime` release from npm. See [Build from source](../../README.md#build-from-source).
 - [Publish the runtime first](../../README.md#publish-to-npm), then pin that version in the CLI before tagging it.
 - `npm run build` checks core and builds the CLI bundle.
 - `npm run check` builds and runs `node --check` against key JS/test files.

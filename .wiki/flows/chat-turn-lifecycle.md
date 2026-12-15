@@ -32,7 +32,7 @@ This is the path for a normal local run such as `agent-cli "Summarize this repo"
 
 The CLI registers `search_content` and `edit_file` as extra tools in both modes.
 Both execution and approval use the shared `llm-runtime/coding-tools` entry point.
-Build the [sibling checkout](../../README.md#build-from-source) locally and [release the runtime before the CLI](../../README.md#publish-to-npm).
+The [source build](../../README.md#build-from-source) installs the pinned runtime release from npm.
 In ask mode a file preview belongs to a single approved call. Core checks file state again
 before execution. Verbose shell rows take their status from the runtime envelope.
 
