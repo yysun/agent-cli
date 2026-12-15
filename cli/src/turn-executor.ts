@@ -7,7 +7,7 @@
  * Key features:
  * - Streams assistant text to stdout while keeping diagnostics on stderr.
  * - Persists completed chats and optional stream-trace events.
- * - Formats verbose tool activity through a dedicated trace renderer.
+ * - Yields the live status line to prompts, plan updates and verbose tool diagnostics.
  * - Supplies the terminal tool-approval gate used when tool permission is `ask`.
  *
  * Recent changes:
@@ -267,10 +267,17 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
       pendingTextTraceEvents.length = 0;
     }
 
-    function resumePendingAssistantText(): void {
-      if (!options.streamOff) {
-        pendingDisplay.start({ separateFromText: true });
-      }
+    let toolResults = 0;
+    function showProgress(tool?: string): void {
+      if (options.streamOff) return;
+      const steps = previousPlan?.steps ?? [];
+      const current = steps.findIndex(step => step.status === 'working');
+      pendingDisplay.start({
+        tool,
+        tools: toolResults,
+        step: current >= 0 ? `Step ${current + 1}/${steps.length}` : undefined,
+        verboseCall: options.verbose && stderr.isTTY && tool !== undefined,
+      });
     }
 
     // Core only consults the gate when tool permission resolves to `ask`, so
@@ -286,14 +293,12 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
       },
       afterPrompt: () => {
         pendingDisplay.noteExternalOutput();
-        resumePendingAssistantText();
+        showProgress();
       },
     });
 
     try {
-      if (!options.streamOff) {
-        pendingDisplay.start();
-      }
+      showProgress();
 
       const turnResult = await runChatTurn({
         chat,
@@ -317,6 +322,7 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
           });
           if (lines.length) stderr.write(`${lines.join('\n')}\n`);
           previousPlan = plan;
+          if (plan.status === 'running') showProgress();
         },
         onStreamChunk: options.streamOff
           ? undefined
@@ -343,6 +349,7 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
                 pendingDisplay.clear();
                 const diagnostic = `warning: ${warningText}\n`;
                 verboseDisplay.writeDiagnostic(diagnostic, 'warning');
+                showProgress();
               }
 
               if (streamTraceEnabled) {
@@ -367,6 +374,7 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
                 pendingDisplay.clear();
                 const diagnostic = `error: ${errorText}\n`;
                 verboseDisplay.writeDiagnostic(diagnostic, 'error');
+                showProgress();
               }
 
               if (streamTraceEnabled) {
@@ -438,12 +446,8 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
                 verboseDisplay.writeDiagnostic(diagnostic, 'model_response');
                 lastStreamType = 'model_response';
               }
-              if (isToolContinuationModelResponse(response)) {
-                resumePendingAssistantText();
-              }
-            } else if (!options.streamOff && isToolContinuationModelResponse(response)) {
-              resumePendingAssistantText();
             }
+            if (isToolContinuationModelResponse(response)) showProgress();
           },
         onToolCall: (toolCall) => {
             const humanInputRequest = parseHumanInputRequest(
@@ -459,11 +463,7 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
               flushHeldAssistantText();
             }
 
-            if (options.verbose || humanInputRequest) {
-              pendingDisplay.clear();
-            } else if (!options.streamOff) {
-              resumePendingAssistantText();
-            }
+            pendingDisplay.clear();
 
             if (options.verbose) {
               const displayKey = toolDisplayKey(toolCall);
@@ -483,23 +483,23 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
               });
             }
 
+            if (!humanInputToolCall) showProgress(toolCall.name);
             lastStreamType = 'tool_call';
           },
         onToolResult: (toolResult) => {
             if (options.verbose) {
-              pendingDisplay.clear();
+              const hadToolRow = pendingDisplay.clear() === 'verbose-tool';
               const displayKey = toolDisplayKey(toolResult);
               if (!displayedVerboseToolCallIds.has(displayKey)) {
                 displayedVerboseToolCallIds.add(displayKey);
                 verboseDisplay.writeDiagnostic(formatToolCallDiagnostic(toolResult), 'tool_call');
               }
               const diagnostic = formatToolResultDiagnostic(toolResult);
-              verboseDisplay.writeDiagnostic(diagnostic, 'tool_result');
-              resumePendingAssistantText();
-            } else if (!options.streamOff) {
-              resumePendingAssistantText();
+              // A slow verbose call already moved to the result line.
+              verboseDisplay.writeDiagnostic(hadToolRow ? diagnostic.replace(/^\n/u, '') : diagnostic, 'tool_result');
             }
-
+            if (!isHumanInputToolName(toolResult.name)) toolResults++;
+            showProgress();
             lastStreamType = 'tool_result';
           },
         historyMessageLimit,
@@ -515,7 +515,7 @@ export function createTurnExecutor(options: CreateTurnExecutorOptions) {
           const humanInputOutput = options.verbose ? stderr : options.io.stdout;
           const result = await collectHumanInputAnswer(request, inputPrompt, humanInputOutput);
           pendingDisplay.noteExternalOutput();
-          resumePendingAssistantText();
+          showProgress();
 
           return {
             handled: true,

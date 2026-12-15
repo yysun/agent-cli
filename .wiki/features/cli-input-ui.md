@@ -14,7 +14,7 @@ source_paths:
   - ".docs/plans/2026/05/23/plan-cli-input-ui.md"
   - ".docs/done/2026/05/23/cli-input-ui.md"
   - ".docs/tests/test-cli-input-ui.md"
-updated_at: "2026-05-26"
+updated_at: "2026-12-15"
 ---
 
 # CLI Input UI
@@ -23,9 +23,9 @@ This feature fixes two pieces of local terminal friction: silent waits during st
 
 ## Pending Display
 
-`cli/src/pending-display.ts` renders a minimal three-dot pending animation while a streamed turn is waiting for assistant text. The rule is deliberately strict: frames are written only when stdout looks TTY-like.
+`cli/src/pending-display.ts` draws one temporary row on streamed TTY stdout. The spinner follows a local clock. Elapsed time starts with the turn and continues through prompts and changes in activity. Model waits and tool calls use fixed labels. The row includes the working step position when available and a count of tool results, including errors and excluding plan updates and human input. It drops detail on narrow terminals.
 
-When assistant text, verbose diagnostics, tool prompts, or final output need to write, the active frame is cleared first. Non-TTY output stays script-friendly and does not receive cursor-control escape sequences.
+The executor clears the row for plans, diagnostics, prompts and assistant text. It resumes on continued work. For verbose calls the row opens only if the call lasts past the first animation tick, preserving adjacent call and result lines for fast tools. Piped stdout and stream-off runs receive no frames. Nothing from the row is added to messages or traces.
 
 ## Human Input Tools
 

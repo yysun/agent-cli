@@ -80,6 +80,14 @@ Interactive commands:
 - `/use <chatId>`: switch chats
 - `/exit` or `/quit`: leave interactive mode
 
+During a streamed turn, the terminal shows a temporary status line such as
+`⠹ Running command · 12s · Step 2/3 · 4 tools`. The timer covers the whole
+turn, including time spent answering prompts. The step comes from the current
+plan. The count includes tool results, even failed ones, and excludes plan
+updates and input prompts. The spinner runs locally during model waits and
+tool calls. It pauses for input and clears before the reply. Piping stdout
+or using `--stream-off` disables the indicator.
+
 For multi-step work, the CLI writes a live checklist to stderr. Each `update_plan`
 call supplies the current steps, their statuses, and an optional explanation.
 The checklist lasts for one turn. It has no effect on tool approval or when the

@@ -4,6 +4,7 @@
 
 export interface WritableSink {
   isTTY?: boolean;
+  columns?: number;
   write(chunk: string): void;
 }
 

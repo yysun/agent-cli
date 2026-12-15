@@ -2221,61 +2221,86 @@ ${formatHumanInputCheckpoint(request, question)}`);
 }
 
 // cli/src/pending-display.ts
+var frames = "\u280B\u2819\u2839\u2838\u283C\u2834\u2826\u2827\u2807\u280F";
+var erase = "\r\x1B[2K";
+function activity(tool) {
+  switch (tool) {
+    case void 0:
+      return "Waiting for model";
+    case "shell_cmd":
+      return "Running command";
+    case "list_files":
+      return "Listing files";
+    case "search_files":
+    case "search_content":
+      return "Searching files";
+    case "read_file":
+      return "Reading file";
+    case "edit_file":
+      return "Editing file";
+    case "write_file":
+      return "Writing file";
+    case "create_directory":
+      return "Creating directory";
+    case "load_skill":
+      return "Loading skill";
+    default:
+      return "Running tool";
+  }
+}
 function createPendingDisplay(output) {
-  const frames = [".", "..", "..."];
-  const clearFrame = `\r\x1B[2K${" ".repeat(Math.max(...frames.map((frame) => frame.length)))}\r\x1B[2K`;
-  let frameIndex = frames.length - 1;
-  let interval = null;
-  let pendingVisible = false;
+  const started = performance.now();
+  let interval;
+  let visible;
   let wroteText = false;
   let cursorAtLineStart = true;
-  const writeFrame = (frame) => {
-    output.write(`\r\x1B[2K${frame}`);
-  };
-  const stop = () => {
-    if (interval) {
-      clearInterval(interval);
-      interval = null;
+  function clear() {
+    clearInterval(interval);
+    interval = void 0;
+    const previous = visible;
+    if (previous) {
+      output.write(erase);
+      visible = void 0;
+      cursorAtLineStart = true;
     }
-  };
+    return previous;
+  }
   return {
-    start(options = {}) {
-      if (!output.isTTY || interval || pendingVisible) {
-        return;
-      }
-      if (options.separateFromText === true && wroteText && !cursorAtLineStart) {
-        output.write("\n");
-        cursorAtLineStart = true;
-      }
-      pendingVisible = true;
-      frameIndex = frames.length - 1;
-      output.write(frames[frameIndex] ?? "...");
-      cursorAtLineStart = false;
-      interval = setInterval(() => {
-        frameIndex = (frameIndex + 1) % frames.length;
-        writeFrame(frames[frameIndex] ?? "...");
-      }, 250);
+    start({ tool, tools, step, verboseCall }) {
+      if (!output.isTTY) return;
+      clear();
+      const label = activity(tool);
+      const render = () => {
+        const ms = performance.now() - started;
+        const seconds = Math.floor(ms / 1e3);
+        const time = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+        const spinner = frames[Math.floor(ms / 125) % frames.length];
+        const width = (output.columns || 80) - 1;
+        let line = `${spinner} ${label} \xB7 ${time}`;
+        if (line.length > width) line = `${spinner} ${time}`;
+        if (step && line.length + step.length + 3 <= width) line += " \xB7 " + step;
+        const count = ` \xB7 ${tools} tool${tools === 1 ? "" : "s"}`;
+        if (tools && line.length + count.length <= width) line += count;
+        if (!visible && (verboseCall || !cursorAtLineStart)) output.write("\n");
+        output.write((visible ? erase : "") + line.slice(0, width));
+        visible = verboseCall ? "verbose-tool" : "status";
+      };
+      if (!verboseCall) render();
+      interval = setInterval(render, 125);
       interval.unref?.();
     },
-    clear() {
-      stop();
-      if (pendingVisible) {
-        output.write(clearFrame);
-        pendingVisible = false;
-        cursorAtLineStart = true;
-      }
-    },
+    clear,
     writeText(text) {
-      this.clear();
+      clear();
       if (text) {
         wroteText = true;
         output.write(text);
         cursorAtLineStart = /(?:\r?\n|\r)$/u.test(text);
       }
     },
-    noteExternalOutput(text) {
+    noteExternalOutput() {
       wroteText = true;
-      cursorAtLineStart = typeof text === "string" && text.length > 0 ? /(?:\r?\n|\r)$/u.test(text) : false;
+      cursorAtLineStart = false;
     },
     hasWrittenText() {
       return wroteText;
@@ -3346,10 +3371,17 @@ function createTurnExecutor(options) {
       }
       pendingTextTraceEvents.length = 0;
     }
-    function resumePendingAssistantText() {
-      if (!options.streamOff) {
-        pendingDisplay.start({ separateFromText: true });
-      }
+    let toolResults = 0;
+    function showProgress(tool) {
+      if (options.streamOff) return;
+      const steps = previousPlan?.steps ?? [];
+      const current = steps.findIndex((step) => step.status === "working");
+      pendingDisplay.start({
+        tool,
+        tools: toolResults,
+        step: current >= 0 ? `Step ${current + 1}/${steps.length}` : void 0,
+        verboseCall: options.verbose && stderr.isTTY && tool !== void 0
+      });
     }
     const effectiveApprovalGate = approvalGate ?? createCliApprovalGate({
       prompt: inputPrompt,
@@ -3360,13 +3392,11 @@ function createTurnExecutor(options) {
       },
       afterPrompt: () => {
         pendingDisplay.noteExternalOutput();
-        resumePendingAssistantText();
+        showProgress();
       }
     });
     try {
-      if (!options.streamOff) {
-        pendingDisplay.start();
-      }
+      showProgress();
       const turnResult = await runChatTurn({
         chat,
         userMessage: message,
@@ -3388,6 +3418,7 @@ function createTurnExecutor(options) {
           if (lines.length) stderr.write(`${lines.join("\n")}
 `);
           previousPlan = plan;
+          if (plan.status === "running") showProgress();
         },
         onStreamChunk: options.streamOff ? void 0 : async (chunk) => {
           const reasoningText = [
@@ -3409,6 +3440,7 @@ function createTurnExecutor(options) {
               const diagnostic = `warning: ${warningText}
 `;
               verboseDisplay.writeDiagnostic(diagnostic, "warning");
+              showProgress();
             }
             if (streamTraceEnabled) {
               streamTraceEvents.push({
@@ -3428,6 +3460,7 @@ function createTurnExecutor(options) {
               const diagnostic = `error: ${errorText}
 `;
               verboseDisplay.writeDiagnostic(diagnostic, "error");
+              showProgress();
             }
             if (streamTraceEnabled) {
               streamTraceEvents.push({
@@ -3488,12 +3521,8 @@ function createTurnExecutor(options) {
               verboseDisplay.writeDiagnostic(diagnostic, "model_response");
               lastStreamType = "model_response";
             }
-            if (isToolContinuationModelResponse(response)) {
-              resumePendingAssistantText();
-            }
-          } else if (!options.streamOff && isToolContinuationModelResponse(response)) {
-            resumePendingAssistantText();
           }
+          if (isToolContinuationModelResponse(response)) showProgress();
         },
         onToolCall: (toolCall) => {
           const humanInputRequest = parseHumanInputRequest(
@@ -3507,11 +3536,7 @@ function createTurnExecutor(options) {
           } else {
             flushHeldAssistantText();
           }
-          if (options.verbose || humanInputRequest) {
-            pendingDisplay.clear();
-          } else if (!options.streamOff) {
-            resumePendingAssistantText();
-          }
+          pendingDisplay.clear();
           if (options.verbose) {
             const displayKey = toolDisplayKey(toolCall);
             if (!displayedVerboseToolCallIds.has(displayKey)) {
@@ -3530,22 +3555,22 @@ function createTurnExecutor(options) {
               createdAt: (/* @__PURE__ */ new Date()).toISOString()
             });
           }
+          if (!humanInputToolCall) showProgress(toolCall.name);
           lastStreamType = "tool_call";
         },
         onToolResult: (toolResult) => {
           if (options.verbose) {
-            pendingDisplay.clear();
+            const hadToolRow = pendingDisplay.clear() === "verbose-tool";
             const displayKey = toolDisplayKey(toolResult);
             if (!displayedVerboseToolCallIds.has(displayKey)) {
               displayedVerboseToolCallIds.add(displayKey);
               verboseDisplay.writeDiagnostic(formatToolCallDiagnostic(toolResult), "tool_call");
             }
             const diagnostic = formatToolResultDiagnostic(toolResult);
-            verboseDisplay.writeDiagnostic(diagnostic, "tool_result");
-            resumePendingAssistantText();
-          } else if (!options.streamOff) {
-            resumePendingAssistantText();
+            verboseDisplay.writeDiagnostic(hadToolRow ? diagnostic.replace(/^\n/u, "") : diagnostic, "tool_result");
           }
+          if (!isHumanInputToolName(toolResult.name)) toolResults++;
+          showProgress();
           lastStreamType = "tool_result";
         },
         historyMessageLimit,
@@ -3560,7 +3585,7 @@ function createTurnExecutor(options) {
           const humanInputOutput = options.verbose ? stderr : options.io.stdout;
           const result = await collectHumanInputAnswer(request, inputPrompt, humanInputOutput);
           pendingDisplay.noteExternalOutput();
-          resumePendingAssistantText();
+          showProgress();
           return {
             handled: true,
             result

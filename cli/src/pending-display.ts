@@ -1,85 +1,89 @@
 /**
- * Agent CLI Pending Display
- *
- * Purpose:
- * - Render a minimal terminal pending animation while streamed turns wait for assistant text.
- *
- * Key features:
- * - Emits three-dot frames only when stdout is TTY-like.
- * - Clears the active frame before assistant text, diagnostics, or prompts write output.
- *
- * Recent changes:
- * - 2026-05-23: Added CRM-style three-dot pending display for streamed CLI turns.
+ * One transient stdout row per streamed TTY turn. Keep the clock across pauses,
+ * but never redraw while another writer owns the line. Only fixed labels and
+ * counts belong here, since tool arguments and plan text are untrusted.
  */
+import type { WritableSink } from './terminal-io.js';
 
-export interface PendingDisplaySink {
-  isTTY?: boolean;
-  write(chunk: string): void;
+const frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
+const erase = '\r\u001b[2K';
+
+function activity(tool?: string): string {
+  switch (tool) {
+    case undefined: return 'Waiting for model';
+    case 'shell_cmd': return 'Running command';
+    case 'list_files': return 'Listing files';
+    case 'search_files':
+    case 'search_content': return 'Searching files';
+    case 'read_file': return 'Reading file';
+    case 'edit_file': return 'Editing file';
+    case 'write_file': return 'Writing file';
+    case 'create_directory': return 'Creating directory';
+    case 'load_skill': return 'Loading skill';
+    default: return 'Running tool';
+  }
 }
 
-export interface PendingDisplay {
-  start(options?: { separateFromText?: boolean }): void;
-  clear(): void;
-  writeText(text: string): void;
-  noteExternalOutput(text?: string): void;
-  hasWrittenText(): boolean;
+interface Progress {
+  tool?: string;
+  tools: number;
+  step?: string;
+  verboseCall?: boolean;
 }
 
-export function createPendingDisplay(output: PendingDisplaySink): PendingDisplay {
-  const frames = ['.', '..', '...'];
-  const clearFrame = `\r\u001b[2K${' '.repeat(Math.max(...frames.map((frame) => frame.length)))}\r\u001b[2K`;
-  let frameIndex = frames.length - 1;
-  let interval: NodeJS.Timeout | null = null;
-  let pendingVisible = false;
+export function createPendingDisplay(output: WritableSink) {
+  const started = performance.now();
+  let interval: NodeJS.Timeout | undefined;
+  let visible: 'status' | 'verbose-tool' | undefined;
   let wroteText = false;
   let cursorAtLineStart = true;
 
-  const writeFrame = (frame: string): void => {
-    output.write(`\r\u001b[2K${frame}`);
-  };
-
-  const stop = (): void => {
-    if (interval) {
-      clearInterval(interval);
-      interval = null;
+  function clear() {
+    clearInterval(interval);
+    interval = undefined;
+    const previous = visible;
+    if (previous) {
+      output.write(erase);
+      visible = undefined;
+      cursorAtLineStart = true;
     }
-  };
+    return previous;
+  }
 
   return {
-    start(options = {}): void {
-      if (!output.isTTY || interval || pendingVisible) {
-        return;
-      }
+    start({ tool, tools, step, verboseCall }: Progress): void {
+      if (!output.isTTY) return;
+      clear();
+      const label = activity(tool);
+      const render = () => {
+        const ms = performance.now() - started;
+        const seconds = Math.floor(ms / 1000);
+        const time = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+        const spinner = frames[Math.floor(ms / 125) % frames.length];
+        // Reserve the last column to avoid wrapping and orphaning a frame.
+        const width = (output.columns || 80) - 1;
+        let line = `${spinner} ${label} · ${time}`;
+        if (line.length > width) line = `${spinner} ${time}`;
+        if (step && line.length + step.length + 3 <= width) line += ' · ' + step;
+        const count = ` · ${tools} tool${tools === 1 ? '' : 's'}`;
+        if (tools && line.length + count.length <= width) line += count;
 
-      if (options.separateFromText === true && wroteText && !cursorAtLineStart) {
-        output.write('\n');
-        cursorAtLineStart = true;
-      }
+        if (!visible && (verboseCall || !cursorAtLineStart)) output.write('\n');
+        output.write((visible ? erase : '') + line.slice(0, width));
+        visible = verboseCall ? 'verbose-tool' : 'status';
+      };
 
-      pendingVisible = true;
-      frameIndex = frames.length - 1;
-      output.write(frames[frameIndex] ?? '...');
-      cursorAtLineStart = false;
-      interval = setInterval(() => {
-        frameIndex = (frameIndex + 1) % frames.length;
-        writeFrame(frames[frameIndex] ?? '...');
-      }, 250);
+      // Verbose calls leave the cursor after the arguments. Only open a new
+      // line for a slow call, so immediate results stay next to their calls.
+      if (!verboseCall) render();
+      interval = setInterval(render, 125);
       interval.unref?.();
     },
 
-    clear(): void {
-      stop();
-
-      if (pendingVisible) {
-        output.write(clearFrame);
-        pendingVisible = false;
-        cursorAtLineStart = true;
-      }
-    },
+    clear,
 
     writeText(text: string): void {
-      this.clear();
-
+      clear();
       if (text) {
         wroteText = true;
         output.write(text);
@@ -87,11 +91,9 @@ export function createPendingDisplay(output: PendingDisplaySink): PendingDisplay
       }
     },
 
-    noteExternalOutput(text?: string): void {
+    noteExternalOutput(): void {
       wroteText = true;
-      cursorAtLineStart = typeof text === 'string' && text.length > 0
-        ? /(?:\r?\n|\r)$/u.test(text)
-        : false;
+      cursorAtLineStart = false;
     },
 
     hasWrittenText(): boolean {

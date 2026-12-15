@@ -627,7 +627,7 @@ describe('agent-cli entrypoint', () => {
     );
   });
 
-  it('clears restarted pending dots before ending a streamed turn', async () => {
+  it('clears the resumed progress line before ending a streamed turn', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
     await writeSystemPrompt(rootPath, 'Prompt');
@@ -670,9 +670,7 @@ describe('agent-cli entrypoint', () => {
     await main(['hello'], io, { interactivePrompt: inputPrompt });
 
     expect(io.getStdout()).toContain('partial');
-    expect(io.getStdout()).toContain(':exit. Exit UI\n\n...');
-    expect(io.getStdout()).toMatch(/\r\u001b\[2K {3}\r\u001b\[2K\n$/);
-    expect(io.getStdout()).not.toMatch(/\.\.\.\n$/);
+    expect(io.getStdout()).toMatch(/:exit\. Exit UI\n\n. Waiting for model · 0s\r\u001b\[2K\n$/u);
   });
 
   it('suppresses streamed prompt text when structured user input follows', async () => {
@@ -733,7 +731,7 @@ describe('agent-cli entrypoint', () => {
     expect(io.getStdout()).toContain('9. single-agent');
   });
 
-  it('clears pending dots before verbose tool diagnostics', async () => {
+  it('clears the progress line before verbose tool diagnostics', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
     await writeSystemPrompt(rootPath, 'Prompt');
@@ -769,12 +767,72 @@ describe('agent-cli entrypoint', () => {
 
     await main(['--verbose', 'hello'], io);
 
-    expect(io.getStdout()).toBe('...\r\u001b[2K   \r\u001b[2K...\r\u001b[2K   \r\u001b[2K');
+    expect(io.getStdout()).toMatch(/^. Waiting for model · 0s\r\u001b\[2K. Waiting for model · 0s · 1 tool\r\u001b\[2K$/u);
     expect(io.getStderr()).toContain('\u001b[90m\n  ↳ load_skill {"skill_id":"example-skill"}\u001b[0m');
     expect(io.getStderr()).toContain('\u001b[90m\n  ✓ load_skill 7ms · Loaded\n\u001b[0m');
   });
 
-  it('does not restart pending dots between a verbose tool call and result', async () => {
+  it.each(['cancelled', 'failed'])('pauses during approval and stops the timer when %s', async (status) => {
+    const rootPath = await createTestRoot();
+    rootsToClean.push(rootPath);
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    const io = createIoCapture({ stdoutIsTTY: true });
+    const inputPrompt = createScriptedPrompt([]);
+    inputPrompt.question.mockImplementation(async () => {
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(2000);
+      return 'n';
+    });
+    const runChatTurn = async ({ approvalGate }) => {
+      const decision = await approvalGate.requestApproval({ toolName: 'load_skill', arguments: {} });
+      expect(decision.decision).toBe('cancel');
+      expect(io.getStdout()).toMatch(/Waiting for model · 2s$/u);
+      if (status === 'failed') throw new Error('turn failed');
+      return { status, messages: [], assistantText: '', cancellation: { kind: 'tool_approval', message: 'denied' } };
+    };
+    const { main } = await loadCliModule(rootPath, { runtimeClient: { runChatTurn } });
+    vi.useFakeTimers();
+    try {
+      const turn = main(['hello'], io, { interactivePrompt: inputPrompt });
+      if (status === 'failed') await expect(turn).rejects.toThrow('turn failed');
+      else await expect(turn).resolves.toMatchObject({ status });
+      expect(inputPrompt.question).toHaveBeenCalledOnce();
+      expect(io.getStdout()).toMatch(/Waiting for model · 2s\r\u001b\[2K$/u);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses a fresh line for a slow verbose command and replaces it with the result', async () => {
+    const rootPath = await createTestRoot();
+    rootsToClean.push(rootPath);
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    const chunks = [];
+    const terminal = { isTTY: true, write: chunk => chunks.push(chunk) };
+    const runChatTurn = async ({ onToolCall, onToolResult, onStreamChunk }) => {
+      const call = { id: 'a', name: 'load_skill', arguments: '{"skill_id":"sample"}' };
+      onToolCall(call);
+      vi.advanceTimersByTime(1500);
+      onToolResult({ ...call, result: 'Loaded', durationMs: 1500 });
+      await onStreamChunk({ content: 'done' });
+      return { messages: [], assistantText: 'done' };
+    };
+    const { main } = await loadCliModule(rootPath, { runtimeClient: { runChatTurn } });
+    vi.useFakeTimers();
+    try {
+      await main(['--verbose', 'hello'], { stdout: terminal, stderr: terminal });
+      const output = chunks.join('').replace(/\u001b\[\d+m/gu, '');
+      expect(output).toContain('↳ load_skill {"skill_id":"sample"}\n⠙ Loading skill');
+      expect(output).toContain('Loading skill · 1s\r\u001b[2K  ✓ load_skill 1500ms · Loaded\n');
+      expect(output).toContain('Waiting for model · 1s · 1 tool\r\u001b[2K\ndone\n');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps fast verbose tool calls adjacent to results', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
     await writeSystemPrompt(rootPath, 'Prompt');
@@ -825,7 +883,7 @@ describe('agent-cli entrypoint', () => {
     expect(callIndex).toBeGreaterThanOrEqual(0);
     expect(resultIndex).toBeGreaterThan(callIndex);
     expect(output.slice(callIndex, resultIndex)).not.toContain('\r\u001b[2K');
-    expect(output.slice(callIndex, resultIndex)).not.toContain('...');
+    expect(output.slice(callIndex, resultIndex)).not.toContain('Waiting for model');
   });
 
   it('prints one visible verbose call/result pair for every tool kind', async () => {
@@ -889,7 +947,7 @@ describe('agent-cli entrypoint', () => {
       expect(callIndex).toBeGreaterThanOrEqual(0);
       expect(resultIndex).toBeGreaterThan(callIndex);
       expect(output.slice(callIndex, resultIndex)).not.toContain('\r\u001b[2K');
-      expect(output.slice(callIndex, resultIndex)).not.toContain('...');
+      expect(output.slice(callIndex, resultIndex)).not.toContain('Waiting for model');
     }
   });
 
@@ -951,7 +1009,7 @@ describe('agent-cli entrypoint', () => {
     expect(io.getStdout()).toBe('\ndone\n');
   });
 
-  it('restarts pending dots after verbose model continuation diagnostics', async () => {
+  it('restarts the progress line after verbose model continuation diagnostics', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
     await writeSystemPrompt(rootPath, 'Prompt');
@@ -980,12 +1038,12 @@ describe('agent-cli entrypoint', () => {
 
     await main(['--verbose', 'hello'], io);
 
-    expect(io.getStdout().match(/\.\.\./g)).toHaveLength(2);
-    expect(io.getStdout()).toBe('...\r\u001b[2K   \r\u001b[2K...\r\u001b[2K   \r\u001b[2K');
+    expect(io.getStdout().match(/Waiting for model/g)).toHaveLength(2);
+    expect(io.getStdout()).toMatch(/^(. Waiting for model · 0s\r\u001b\[2K){2}$/u);
     expect(io.getStderr()).toContain('✓ model.response stopKind=tool_use · finish_reason=tool_calls');
   });
 
-  it('does not restart pending dots after verbose natural-stop diagnostics', async () => {
+  it('does not restart the progress line after verbose natural-stop diagnostics', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
     await writeSystemPrompt(rootPath, 'Prompt');
@@ -1015,12 +1073,12 @@ describe('agent-cli entrypoint', () => {
 
     await main(['--verbose', 'hello'], io);
 
-    expect(io.getStdout().match(/\.\.\./g)).toHaveLength(1);
+    expect(io.getStdout().match(/Waiting for model/g)).toHaveLength(1);
     expect(io.getStdout()).toContain('done\n');
     expect(io.getStderr()).toContain('✓ model.response stopKind=natural_stop · finish_reason=stop');
   });
 
-  it('keeps pending dots visible during non-verbose tool calls before assistant text', async () => {
+  it('keeps the progress line visible during non-verbose tool calls before assistant text', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
     await writeSystemPrompt(rootPath, 'Prompt');
@@ -1060,12 +1118,14 @@ describe('agent-cli entrypoint', () => {
 
     await main(['hello'], io);
 
-    expect(io.getStdout()).toMatch(/^\.\.\.\r\u001b\[2K\./);
+    expect(io.getStdout()).toMatch(/^. Waiting for model · 0s\r\u001b\[2K. Loading skill/u);
+    expect(io.getStdout().match(/Loading skill/g).length).toBeGreaterThan(1);
+    expect(io.getStdout()).toContain('1 tool\r\u001b[2Kdone');
     expect(io.getStdout()).toContain('done\n');
     expect(io.getStderr()).toBe('');
   });
 
-  it('shows pending dots instead of non-verbose model and tool diagnostics after assistant text', async () => {
+  it('shows the progress line instead of non-verbose model and tool diagnostics after assistant text', async () => {
     const rootPath = await createTestRoot();
     rootsToClean.push(rootPath);
     await writeSystemPrompt(rootPath, 'Prompt');
@@ -1110,7 +1170,9 @@ describe('agent-cli entrypoint', () => {
 
     await main(['hello'], io);
 
-    expect(io.getStdout()).toContain('I will load context.\n...');
+    expect(io.getStdout()).toMatch(/I will load context\.\n. Waiting for model/u);
+    expect(io.getStdout()).toContain('Loading skill');
+    expect(io.getStdout()).not.toContain('example-skill');
     expect(io.getStdout()).toContain(' Done.\n');
     expect(io.getStdout()).not.toContain('model.response');
     expect(io.getStdout()).not.toContain('load_skill');

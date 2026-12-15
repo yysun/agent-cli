@@ -1,5 +1,5 @@
 /**
- * Scripted loopback checks of the built CLI turn checklist.
+ * Scripted loopback checks of the built CLI checklist and terminal progress line.
  *
  * The checklist is model-maintained (`update_plan` with the whole list of steps and statuses): it is
  * shown on stderr, never decides when the turn ends, and stays out of saved history.
@@ -65,7 +65,12 @@ async function withFixture(rounds, test) {
     ];
     const options = { cwd: root, env: runtimeEnv(provider.baseUrl) };
     const run = (message, ...flags) => execute(process.execPath, args(message, flags), { ...options, timeout: 12000 });
-    await test({ root, run, packageFile, provider });
+    // Exercise the built CLI with a deterministic terminal width even on a CI pipe.
+    const tty = 'Object.assign(process.stdout, { isTTY: true, columns: 80 })';
+    const runTTY = (message, ...flags) => execute(process.execPath,
+      ['--import', 'data:text/javascript,' + encodeURIComponent(tty), ...args(message, flags)],
+      { ...options, timeout: 12000 });
+    await test({ root, run, runTTY, packageFile, provider });
   } finally {
     await provider.close();
     await removeTestRoot(root);
@@ -91,6 +96,46 @@ it('ends a direct answer in one round with no control tools offered', async () =
     expect(result.stdout).toBe('exact answer\n');
     expect(result.stderr).not.toContain('Plan');
     expect(provider.requests).toHaveLength(1);
+  });
+});
+
+it('keeps a terminal informed through a plan-only round and slow command without saving frames', async () => {
+  const reply = 'Command verified.';
+  await withFixture([
+    [plan({ [INSPECT]: 'completed', [VERIFY]: 'in_progress' })],
+    async () => {
+      await new Promise(resolve => setTimeout(resolve, 1250));
+      return [toolCall('slow', 'shell_cmd', {
+        command: process.execPath, parameters: ['-e', 'setTimeout(() => console.log("marker"), 400)'],
+      })];
+    },
+    request => {
+      expect(request.messages.at(-1).content).toContain('marker');
+      return reply;
+    },
+  ], async ({ root, runTTY, provider }) => {
+    const result = await runTTY('Check the fixture.', '--new-chat', '--stream-trace');
+    expect(provider.requests).toHaveLength(3);
+    expect(result.stdout).toContain('Waiting for model · 0s');
+    expect(result.stdout).toMatch(/Waiting for model · [1-9]\d*s · Step 2\/2/u);
+    expect(result.stdout).toMatch(/Running command · [1-9]\d*s · Step 2\/2/u);
+    expect(result.stdout).toMatch(/Waiting for model · [1-9]\d*s · Step 2\/2 · 1 tool\r\u001b\[2KCommand verified\.\n$/u);
+    expect(result.stdout.split(reply)).toHaveLength(2);
+    expect(result.stdout).not.toMatch(/marker|shell_cmd|Verify the fixture/u);
+    expect(result.stderr).toContain(VERIFY + ' [Working]');
+    const chat = path.join(root, '.agent-cli', 'chats', currentChatId(result));
+    for (const file of ['messages.jsonl', 'events.jsonl']) {
+      const saved = await readFile(path.join(chat, file), 'utf8');
+      expect(saved).toContain(reply);
+      expect(saved).not.toMatch(/Waiting for model|Running command|Step 2\/2|\\u001b/u);
+    }
+  });
+});
+
+it('keeps piped output and stream-off terminals free of activity frames', async () => {
+  await withFixture([[readPackage()], 'Ready', [readPackage()], 'Ready'], async ({ run, runTTY }) => {
+    expect((await run('Read package', '--new-chat')).stdout).toBe('Ready\n');
+    expect((await runTTY('Read package', '--new-chat', '--stream-off')).stdout).toBe('Ready\n');
   });
 });
 

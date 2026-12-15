@@ -13,7 +13,7 @@ source_paths:
   - "cli/src/human-input-ui.ts"
   - "cli/src/pending-display.ts"
   - "cli/src/tool-trace-renderer.ts"
-updated_at: "2026-12-12"
+updated_at: "2026-12-15"
 ---
 
 # CLI Entry And Host Modes
@@ -46,7 +46,7 @@ There is no current `--remote`, relay host, named-agent setup, or `agent-world-c
 - assistant text is the only normal stdout content
 - `--verbose` sends diagnostics to stderr
 - `--stream-off` suppresses chunked output and prints final text
-- TTY pending animation appears only while waiting for assistant text
+- streamed TTY turns show [[cli-input-ui|elapsed time and activity]] during model and tool waits
 - empty skill scopes are omitted from verbose startup diagnostics
 
 Verbose tool display goes through [[cli-tool-trace-renderer]].
